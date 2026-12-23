@@ -490,6 +490,7 @@ function distCm() { const d = distance(gunLeds()); return d && d.m > 0.2 && d.m 
 function onTrigger() {
   if (!$('aim').classList.contains('on')) return;
   if (aim.step === 1) {
+    if (performance.now() - (aim.stepAt || 0) < 400) return;
     aim.q0 = gun.q.slice(); aim.a0 = gun.a.slice(); aim.p0 = camPos();
     const saved = loadSaved().barrel;
     if (saved && !aim.redo) finishCal(saved); else aim.step = 2;
@@ -503,6 +504,7 @@ function onTrigger() {
     tele('barrel learned: b=' + b.map(x => x.toFixed(2)) + ' a0=' + aim.a0.map(x => x.toFixed(2)) + ' a1=' + a1.map(x => x.toFixed(2)));
     finishCal(b);
   } else if (aim.step === 3) {
+    if (!aim.ready || performance.now() - aim.stepAt < 600) return;   // only count shots while the crosshair is on the screen
     const c = $('aimC'), pxcm = c.width / +$('scr').value, T = TARGETS[aim.idx];
     const tx = T[0] * c.width, ty = T[1] * c.height, cx = c.width / 2 + aim.X * pxcm, cy = c.height / 2 + aim.Y * pxcm;
     aim.res.push({t: aim.idx, ex: (cx - tx) / pxcm, ey: (cy - ty) / pxcm});
@@ -521,7 +523,7 @@ function finishCal(b) {
   aim.fwd0 = V.norm(V.sub(b, V.sc(aim.up0, V.dot(b, aim.up0))));
   aim.right0 = V.cross(aim.fwd0, aim.up0);
   aim.el0 = Math.asin(Math.max(-1, Math.min(1, V.dot(b, aim.up0))));
-  aim.step = 3; aim.idx = 0; aim.res = []; aim.warn = '';
+  aim.step = 3; aim.idx = 0; aim.res = []; aim.warn = ''; aim.ready = false; aim.inSince = 0; aim.stepAt = performance.now();
   tele('aim centered');
 }
 
@@ -550,11 +552,24 @@ function aimLoop() {
   else if (aim.step === 2) { txt = 'שלב 2 (פעם אחת בלבד): כוון את הקנה ישר לתקרה, ולחץ שוב על ההדק'; sub = aim.warn || 'ככה המחשב לומד איך החיישן מונח בתוך הרובה. הוא יזכור את זה.'; }
   else {
     crosshair();
-    if (aim.step === 3) { const T = TARGETS[aim.idx]; ring(T[0] * w, T[1] * h, 30 * k, '#ffb020'); ring(T[0] * w, T[1] * h, 5 * k, '#ffb020');
+    const onScr = Math.abs(aim.X) * pxcm < w / 2 && Math.abs(aim.Y) * pxcm < h / 2;
+    if (aim.step === 3 && !aim.ready) {
+      if (onScr) { aim.inSince = aim.inSince || performance.now(); if (performance.now() - aim.inSince > 500) aim.ready = true; } else aim.inSince = 0;
+    }
+    if (aim.step === 3 && !aim.ready) { txt = 'הורד את הרובה וכוון חזרה אל המסך'; }
+    else if (aim.step === 3) { const T = TARGETS[aim.idx]; ring(T[0] * w, T[1] * h, 30 * k, '#ffb020'); ring(T[0] * w, T[1] * h, 5 * k, '#ffb020');
       txt = 'מטרה ' + (aim.idx + 1) + ' מתוך ' + TARGETS.length + ': כוון לעיגול הצהוב ולחץ על ההדק'; }
     else { txt = 'סיום. ' + aim.summary; sub = 'עכשיו אפשר לכוון חופשי. כל ירייה מהבהבת.'; }
     aim.res.forEach(r => { const T = TARGETS[r.t]; x.fillStyle = 'rgba(61,220,132,.8)'; x.beginPath(); x.arc(T[0] * w + r.ex * pxcm, T[1] * h + r.ey * pxcm, 5 * k, 0, 7); x.fill(); });
-    const cx = w / 2 + aim.X * pxcm, cy = h / 2 + aim.Y * pxcm, fl = performance.now() - aim.flash < 150;
+    const rx = w / 2 + aim.X * pxcm, ry = h / 2 + aim.Y * pxcm, m = 40 * k;
+    const cx = Math.max(m, Math.min(w - m, rx)), cy = Math.max(m, Math.min(h - m, ry)), fl = performance.now() - aim.flash < 150;
+    if (cx !== rx || cy !== ry) {   // off screen: arrow at the edge pointing to where the gun is aimed
+      const ang = Math.atan2(ry - cy, rx - cx); x.fillStyle = '#ffb020'; x.beginPath();
+      x.moveTo(cx + Math.cos(ang) * 30 * k, cy + Math.sin(ang) * 30 * k);
+      x.lineTo(cx + Math.cos(ang + 2.5) * 22 * k, cy + Math.sin(ang + 2.5) * 22 * k);
+      x.lineTo(cx + Math.cos(ang - 2.5) * 22 * k, cy + Math.sin(ang - 2.5) * 22 * k); x.fill();
+      sub = 'הכוונת מחוץ למסך, בכיוון החץ';
+    }
     x.strokeStyle = fl ? '#ff4040' : '#3ddc84'; x.lineWidth = 3 * k;
     x.beginPath(); x.moveTo(cx - 22 * k, cy); x.lineTo(cx - 6 * k, cy); x.moveTo(cx + 6 * k, cy); x.lineTo(cx + 22 * k, cy);
     x.moveTo(cx, cy - 22 * k); x.lineTo(cx, cy - 6 * k); x.moveTo(cx, cy + 6 * k); x.lineTo(cx, cy + 22 * k); x.stroke();
@@ -564,7 +579,7 @@ function aimLoop() {
   $('aimTxt').textContent = txt; $('aimSub').textContent = sub + (camPos() ? '' : '  (המצלמה לא רואה את הרובה: המיקום לא מתוקן)');
   requestAnimationFrame(aimLoop);
 }
-function startAim() { aim.step = 1; aim.warn = ''; $('aim').classList.add('on'); try { document.documentElement.requestFullscreen(); } catch (e) {} requestAnimationFrame(aimLoop); }
+function startAim() { aim.stepAt = performance.now(); aim.step = 1; aim.warn = ''; $('aim').classList.add('on'); try { document.documentElement.requestFullscreen(); } catch (e) {} requestAnimationFrame(aimLoop); }
 function stopAim() { $('aim').classList.remove('on'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 
 // ---------- data to Claude: the page writes text to the gun over Bluetooth, the gun saves it ----------
