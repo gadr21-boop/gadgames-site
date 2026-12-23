@@ -114,6 +114,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 <div class="box">
 <h2>רובה ב־Bluetooth</h2>
 <div class="row"><button class="primary" id="bt">חבר רובה</button><button id="aimGo" disabled>בדיקת כיוון</button></div>
+<button id="redo" style="width:100%;margin-top:8px">ללמד מחדש את כיוון הקנה</button>
 <div class="stat" style="margin-top:8px"><span>מצב</span><span id="btS">לא מחובר</span></div>
 <div class="stat"><span>חבילות בשנייה · אבדו</span><span class="num" id="btR">–</span></div>
 <div class="stat"><span>הדק · יריות</span><span class="num" id="btT">–</span></div>
@@ -282,7 +283,7 @@ function updateTracks(cands, now) {
       const gap = t.pulses[k] - t.pulses[k - 1], n = Math.round(gap / GUN.period);
       if (n >= 1 && n <= 2 && Math.abs(gap - n * GUN.period) <= GUN.tol * n) good++; else good = 0;
     }
-    t.periodic = good >= 3;
+    t.periodic = good >= 2;
     t.lamp = now - t.born > 1500 && !t.periodic;
   }
   // the gun = the biggest group of periodic spots that go dark together (one controller drives all LEDs)
@@ -489,19 +490,18 @@ function distCm() { const d = distance(gunLeds()); return d && d.m > 0.2 && d.m 
 function onTrigger() {
   if (!$('aim').classList.contains('on')) return;
   if (aim.step === 1) {
-    aim.q0 = gun.q.slice(); aim.a0 = gun.a.slice(); aim.p0 = camPos(); aim.step = 2;
+    aim.q0 = gun.q.slice(); aim.a0 = gun.a.slice(); aim.p0 = camPos();
+    const saved = loadSaved().barrel;
+    if (saved && !aim.redo) finishCal(saved); else aim.step = 2;
   } else if (aim.step === 2) {
     const a1 = gun.a.slice();
+    if (Math.acos(Math.min(1, V.dot(V.norm(aim.a0), V.norm(a1)))) < 0.6) { aim.warn = 'צריך להרים את הקנה יותר: ממש לכיוון התקרה. נסה שוב.'; return; }
     const lr = V.norm(V.cross(aim.a0, a1));
-    if (Math.acos(Math.min(1, V.dot(V.norm(aim.a0), V.norm(a1)))) < 0.35) { aim.warn = 'צריך להרים את הקנה יותר גבוה. נסה שוב.'; return; }
     let b = V.norm(V.cross(lr, aim.a0));
     if (V.dot(b, a1) < 0) b = V.sc(b, -1);
-    aim.b = b; aim.up0 = V.norm(aim.a0);
-    aim.fwd0 = V.norm(V.sub(b, V.sc(aim.up0, V.dot(b, aim.up0))));
-    aim.right0 = V.cross(aim.fwd0, aim.up0);
-    aim.el0 = Math.asin(Math.max(-1, Math.min(1, V.dot(b, aim.up0))));
-    aim.step = 3; aim.idx = 0; aim.res = []; aim.warn = '';
-    tele('aim calibrated: b=' + b.map(x => x.toFixed(2)) + ' a0=' + aim.a0.map(x => x.toFixed(2)) + ' a1=' + a1.map(x => x.toFixed(2)));
+    save({barrel: b}); aim.redo = false;
+    tele('barrel learned: b=' + b.map(x => x.toFixed(2)) + ' a0=' + aim.a0.map(x => x.toFixed(2)) + ' a1=' + a1.map(x => x.toFixed(2)));
+    finishCal(b);
   } else if (aim.step === 3) {
     const c = $('aimC'), pxcm = c.width / +$('scr').value, T = TARGETS[aim.idx];
     const tx = T[0] * c.width, ty = T[1] * c.height, cx = c.width / 2 + aim.X * pxcm, cy = c.height / 2 + aim.Y * pxcm;
@@ -514,6 +514,15 @@ function onTrigger() {
       tele('aim test done: ' + aim.res.map(r => 'T' + r.t + '(' + r.ex.toFixed(1) + ',' + r.ey.toFixed(1) + ')').join(' ') + ' | dist ' + distCm().toFixed(0) + 'cm screen ' + $('scr').value + 'cm');
     }
   } else if (aim.step === 4) { aim.flash = performance.now(); }
+}
+
+function finishCal(b) {
+  aim.b = b; aim.up0 = V.norm(aim.a0);
+  aim.fwd0 = V.norm(V.sub(b, V.sc(aim.up0, V.dot(b, aim.up0))));
+  aim.right0 = V.cross(aim.fwd0, aim.up0);
+  aim.el0 = Math.asin(Math.max(-1, Math.min(1, V.dot(b, aim.up0))));
+  aim.step = 3; aim.idx = 0; aim.res = []; aim.warn = '';
+  tele('aim centered');
 }
 
 function crosshair() {
@@ -537,8 +546,8 @@ function aimLoop() {
   x.fillStyle = '#05070a'; x.fillRect(0, 0, w, h);
   const ring = (px, py, r, col) => { x.strokeStyle = col; x.lineWidth = 3 * k; x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.stroke(); };
   let txt = '', sub = 'הנתונים נשלחים ל־Claude דרך הרובה.';
-  if (aim.step === 1) { ring(w / 2, h / 2, 26 * k, '#ff4040'); ring(w / 2, h / 2, 4 * k, '#ff4040'); txt = 'כוון לעיגול האדום במרכז, ולחץ על ההדק'; }
-  else if (aim.step === 2) { txt = 'עכשיו הרם את הקנה לכיוון התקרה, ולחץ שוב על ההדק'; if (aim.warn) sub = aim.warn; }
+  if (aim.step === 1) { ring(w / 2, h / 2, 26 * k, '#ff4040'); ring(w / 2, h / 2, 4 * k, '#ff4040'); txt = 'כוון לעיגול האדום במרכז, ולחץ על ההדק'; sub = loadSaved().barrel && !aim.redo ? 'הרובה כבר מכויל: לחיצה אחת ומתחילים.' : 'שלב 1 מתוך 2'; }
+  else if (aim.step === 2) { txt = 'שלב 2 (פעם אחת בלבד): כוון את הקנה ישר לתקרה, ולחץ שוב על ההדק'; sub = aim.warn || 'ככה המחשב לומד איך החיישן מונח בתוך הרובה. הוא יזכור את זה.'; }
   else {
     crosshair();
     if (aim.step === 3) { const T = TARGETS[aim.idx]; ring(T[0] * w, T[1] * h, 30 * k, '#ffb020'); ring(T[0] * w, T[1] * h, 5 * k, '#ffb020');
@@ -578,6 +587,7 @@ function tele(extra) {
     (extra ? '[' + extra + '] ' : '') + new Date().toLocaleTimeString(),
     'cam ' + W + 'x' + H + ' fps ' + fps.toFixed(0) + ' thr ' + $('thr').value + ' exp ' + ($('expBox').hidden ? 'n/a' : Math.round($('exp').value)) + ' gun3=' + Math.round(hist.filter(x => x.g === 3).length / h * 100) + '% rej=' + (hist.reduce((a, x) => a + x.rej, 0) / h).toFixed(1) + ' dist=' + (d ? d.m.toFixed(2) : '-') + ' leds=' + g.map(t => (t.name || '?') + '(' + t.x.toFixed(0) + ',' + t.y.toFixed(0) + ')').join(''),
     'ble ' + (gun.on ? 'on' : 'off') + ' rate ' + gun.rate.toFixed(0) + ' lost ' + gun.lost + ' q=' + gun.q.map(v => v.toFixed(3)) + ' a=' + gun.a.map(v => v.toFixed(2)) + ' trig ' + gun.trig + ' shots ' + gun.shots,
+    'spots: ' + [...tracks].sort((a, b) => b.pulses.length - a.pulses.length).slice(0, 5).map(t => '(' + t.x.toFixed(0) + ',' + t.y.toFixed(0) + ' a' + t.a + ' n' + t.pulses.length + (t.periodic ? ' P' : '') + (t.gun ? ' G' : '') + ' gaps ' + t.pulses.slice(1).map((x, i) => Math.round(x - t.pulses[i])).join('/') + ')').join(' '),
     'mirror ' + $('mir').checked + ' aim step ' + aim.step + ' X ' + aim.X.toFixed(1) + ' Y ' + aim.Y.toFixed(1) + ' yaw ' + ((aim.yaw || 0) * 57.3).toFixed(1) + ' pitch ' + ((aim.pitch || 0) * 57.3).toFixed(1) + ' inv ' + $('invX').checked + '/' + $('invY').checked + ' scr ' + $('scr').value
   ].join('\n');
   sendViaGun('=== ' + body + '\n');
@@ -587,6 +597,7 @@ setInterval(() => { if (running || gun.on) tele(); }, 15000);
 $('bt').addEventListener('click', connectGun);
 $('aimGo').addEventListener('click', startAim);
 $('aimExit').addEventListener('click', stopAim);
+$('redo').addEventListener('click', () => { aim.redo = true; if (gun.on) startAim(); });
 
 $('go').addEventListener('click', () => start());
 $('cam').addEventListener('change', e => start(e.target.value));
