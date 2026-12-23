@@ -51,6 +51,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .checks li b{color:var(--ink)}
 .note{color:var(--muted);font-size:13px;margin:6px 0 0}
 #copied{color:var(--ok);font-size:14px}
+#aim{position:fixed;inset:0;background:#05070a;display:none;z-index:10}
+#aim.on{display:block}
+#aim canvas{position:absolute;inset:0;width:100%;height:100%}
+#aimTxt{position:absolute;top:18px;left:50%;transform:translateX(-50%);font:700 clamp(18px,2.6vw,30px) Heebo,sans-serif;text-align:center;width:90%;color:#fff;text-shadow:0 2px 8px #000}
+#aimSub{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);color:var(--muted);font-size:15px;text-align:center;width:90%}
+#aimExit{position:absolute;top:14px;inset-inline-end:14px}
 details summary{cursor:pointer;color:var(--muted);font-size:14px}
 </style>
 </head>
@@ -106,6 +112,22 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 </div>
 
 <div class="box">
+<h2>רובה ב־Bluetooth</h2>
+<div class="row"><button class="primary" id="bt">חבר רובה</button><button id="aimGo" disabled>בדיקת כיוון</button></div>
+<div class="stat" style="margin-top:8px"><span>מצב</span><span id="btS">לא מחובר</span></div>
+<div class="stat"><span>חבילות בשנייה · אבדו</span><span class="num" id="btR">–</span></div>
+<div class="stat"><span>הדק · יריות</span><span class="num" id="btT">–</span></div>
+<div class="two" style="margin-top:8px">
+<label>רוחב המסך שמכוונים אליו (ס״מ)<input type="number" id="scr" value="34" step="1" min="10"></label>
+<label>מרחק אם המצלמה לא מודדת (ס״מ)<input type="number" id="dd" value="100" step="10" min="30"></label>
+</div>
+<label><span><input type="checkbox" id="invX"> להפוך שמאל־ימין</span></label>
+<label><span><input type="checkbox" id="invY"> להפוך למעלה־למטה</span></label>
+<label><span><input type="checkbox" id="tele" checked> לשלוח נתונים ל־Claude כל 15 שניות</span></label>
+<div class="note" id="teleS"></div>
+</div>
+
+<div class="box">
 <h2>דוח</h2>
 <p class="note" style="margin-top:0">אחרי כל בדיקה, לחץ והדבק לי את הדוח בצ׳אט.</p>
 <div class="row" style="margin-top:8px"><button id="copy">העתק דוח</button></div>
@@ -127,6 +149,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 </section>
 </main>
 
+<div id="aim"><canvas id="aimC"></canvas><div id="aimTxt"></div><div id="aimSub"></div><button id="aimExit">יציאה</button></div>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -403,6 +426,152 @@ function report() {
     'shots seen: ' + shots + ', tracks: ' + tracks.length
   ].join('\n');
 }
+
+
+// ---------- Bluetooth gun + aim test ----------
+const SVC = 'a3c87500-8ed3-4bdf-8a39-a01bebede295', CHR = 'a3c87501-8ed3-4bdf-8a39-a01bebede295';
+const TOPIC = 'nerf-lab-g7q2x9k4m1';
+const gun = {q: [1, 0, 0, 0], a: [0, 0, 1], trig: false, shots: null, seq: -1, pkts: 0, lost: 0, rate: 0, on: false, rt: performance.now(), rp: 0};
+const V = {
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  sc: (a, k) => [a[0] * k, a[1] * k, a[2] * k],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  norm: a => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; }
+};
+const qmul = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
+const qconj = q => [q[0], -q[1], -q[2], -q[3]];
+const qrot = (q, v) => qmul(qmul(q, [0, v[0], v[1], v[2]]), qconj(q)).slice(1);
+const aim = {step: 0, q0: null, a0: null, b: null, up0: null, fwd0: null, right0: null, el0: 0, p0: null, idx: 0, res: [], X: 0, Y: 0, flash: 0, log: []};
+const TARGETS = [[0.5, 0.5], [0.18, 0.2], [0.82, 0.2], [0.82, 0.8], [0.18, 0.8]];
+
+async function connectGun() {
+  if (!navigator.bluetooth) { $('btS').textContent = 'הדפדפן לא תומך. צריך Chrome או Edge.'; return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'Nerf'}], optionalServices: [SVC]});
+    dev.addEventListener('gattserverdisconnected', () => { gun.on = false; $('btS').textContent = 'התנתק'; $('aimGo').disabled = true; });
+    $('btS').textContent = 'מתחבר…';
+    const srv = await dev.gatt.connect();
+    const ch = await (await srv.getPrimaryService(SVC)).getCharacteristic(CHR);
+    ch.addEventListener('characteristicvaluechanged', e => onPkt(e.target.value));
+    await ch.startNotifications();
+    gun.on = true; $('btS').textContent = 'מחובר ✓'; $('aimGo').disabled = false;
+    tele('gun connected');
+  } catch (e) { $('btS').textContent = 'נכשל: ' + e.message; }
+}
+function onPkt(v) {
+  const seq = v.getUint16(0, true);
+  if (gun.seq >= 0) { const d = (seq - gun.seq + 65536) % 65536; if (d > 1 && d < 1000) gun.lost += d - 1; }
+  gun.seq = seq; gun.pkts++; gun.rp++;
+  gun.q = [1, 2, 3, 4].map(i => v.getInt16(i * 2, true) / 32767);
+  gun.a = [5, 6, 7].map(i => v.getInt16(i * 2, true) / 2048);
+  const f = v.getUint8(16), trig = !!(f & 1), shots = f >> 1;
+  if (trig && !gun.trig) onTrigger();
+  gun.trig = trig;
+  if (gun.shots === null) gun.shots = shots; else if (shots !== gun.shots) { gun.shots = shots; aim.flash = performance.now(); }
+  const now = performance.now();
+  if (now - gun.rt >= 1000) { gun.rate = gun.rp * 1000 / (now - gun.rt); gun.rp = 0; gun.rt = now;
+    $('btR').textContent = gun.rate.toFixed(0) + ' · ' + gun.lost; }
+  $('btT').textContent = (trig ? 'לחוץ' : 'משוחרר') + ' · ' + shots;
+}
+
+function camPos() {
+  const g = tracks.filter(t => t.gun);
+  if (!g.length) return null;
+  return {x: g.reduce((s, t) => s + t.x, 0) / g.length, y: g.reduce((s, t) => s + t.y, 0) / g.length};
+}
+function distCm() { const d = distance(gunLeds()); return d && d.m > 0.2 && d.m < 8 ? d.m * 100 : +$('dd').value; }
+
+function onTrigger() {
+  if (!$('aim').classList.contains('on')) return;
+  if (aim.step === 1) {
+    aim.q0 = gun.q.slice(); aim.a0 = gun.a.slice(); aim.p0 = camPos(); aim.step = 2;
+  } else if (aim.step === 2) {
+    const a1 = gun.a.slice();
+    const lr = V.norm(V.cross(aim.a0, a1));
+    if (Math.acos(Math.min(1, V.dot(V.norm(aim.a0), V.norm(a1)))) < 0.35) { aim.warn = 'צריך להרים את הקנה יותר גבוה. נסה שוב.'; return; }
+    let b = V.norm(V.cross(lr, aim.a0));
+    if (V.dot(b, a1) < 0) b = V.sc(b, -1);
+    aim.b = b; aim.up0 = V.norm(aim.a0);
+    aim.fwd0 = V.norm(V.sub(b, V.sc(aim.up0, V.dot(b, aim.up0))));
+    aim.right0 = V.cross(aim.fwd0, aim.up0);
+    aim.el0 = Math.asin(Math.max(-1, Math.min(1, V.dot(b, aim.up0))));
+    aim.step = 3; aim.idx = 0; aim.res = []; aim.warn = '';
+    tele('aim calibrated: b=' + b.map(x => x.toFixed(2)) + ' a0=' + aim.a0.map(x => x.toFixed(2)) + ' a1=' + a1.map(x => x.toFixed(2)));
+  } else if (aim.step === 3) {
+    const c = $('aimC'), pxcm = c.width / +$('scr').value, T = TARGETS[aim.idx];
+    const tx = T[0] * c.width, ty = T[1] * c.height, cx = c.width / 2 + aim.X * pxcm, cy = c.height / 2 + aim.Y * pxcm;
+    aim.res.push({t: aim.idx, ex: (cx - tx) / pxcm, ey: (cy - ty) / pxcm});
+    aim.idx++; aim.flash = performance.now();
+    if (aim.idx >= TARGETS.length) {
+      aim.step = 4;
+      const e = aim.res.map(r => Math.hypot(r.ex, r.ey));
+      aim.summary = 'שגיאה ממוצעת ' + (e.reduce((s, x) => s + x, 0) / e.length).toFixed(1) + ' ס״מ, הכי גרועה ' + Math.max(...e).toFixed(1) + ' ס״מ';
+      tele('aim test done: ' + aim.res.map(r => 'T' + r.t + '(' + r.ex.toFixed(1) + ',' + r.ey.toFixed(1) + ')').join(' ') + ' | dist ' + distCm().toFixed(0) + 'cm screen ' + $('scr').value + 'cm');
+    }
+  } else if (aim.step === 4) { aim.flash = performance.now(); }
+}
+
+function crosshair() {
+  const d = qrot(qmul(qconj(aim.q0), gun.q), aim.b);
+  const yaw = Math.atan2(V.dot(d, aim.right0), V.dot(d, aim.fwd0));
+  const pitch = Math.asin(Math.max(-1, Math.min(1, V.dot(d, aim.up0)))) - aim.el0;
+  const D = distCm();
+  let X = D * Math.tan(Math.max(-1.3, Math.min(1.3, yaw))), Y = -D * Math.tan(Math.max(-1.3, Math.min(1.3, pitch)));
+  const p = camPos();
+  if (p && aim.p0) { const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2); X += -(p.x - aim.p0.x) * D / f; Y += (p.y - aim.p0.y) * D / f; }
+  if ($('invX').checked) X = -X;
+  if ($('invY').checked) Y = -Y;
+  aim.X = X; aim.Y = Y; aim.yaw = yaw; aim.pitch = pitch;
+}
+
+function aimLoop() {
+  if (!$('aim').classList.contains('on')) return;
+  const c = $('aimC'), x = c.getContext('2d');
+  if (c.width !== c.clientWidth * devicePixelRatio) { c.width = c.clientWidth * devicePixelRatio; c.height = c.clientHeight * devicePixelRatio; }
+  const w = c.width, h = c.height, k = devicePixelRatio, pxcm = w / +$('scr').value;
+  x.fillStyle = '#05070a'; x.fillRect(0, 0, w, h);
+  const ring = (px, py, r, col) => { x.strokeStyle = col; x.lineWidth = 3 * k; x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.stroke(); };
+  let txt = '', sub = 'דף מלא: לחץ F11 בדפדפן. הנתונים נשלחים ל־Claude.';
+  if (aim.step === 1) { ring(w / 2, h / 2, 26 * k, '#ff4040'); ring(w / 2, h / 2, 4 * k, '#ff4040'); txt = 'כוון לעיגול האדום במרכז, ולחץ על ההדק'; }
+  else if (aim.step === 2) { txt = 'עכשיו הרם את הקנה לכיוון התקרה, ולחץ שוב על ההדק'; if (aim.warn) sub = aim.warn; }
+  else {
+    crosshair();
+    if (aim.step === 3) { const T = TARGETS[aim.idx]; ring(T[0] * w, T[1] * h, 30 * k, '#ffb020'); ring(T[0] * w, T[1] * h, 5 * k, '#ffb020');
+      txt = 'מטרה ' + (aim.idx + 1) + ' מתוך ' + TARGETS.length + ': כוון לעיגול הצהוב ולחץ על ההדק'; }
+    else { txt = 'סיום. ' + aim.summary; sub = 'עכשיו אפשר לכוון חופשי. כל ירייה מהבהבת.'; }
+    aim.res.forEach(r => { const T = TARGETS[r.t]; x.fillStyle = 'rgba(61,220,132,.8)'; x.beginPath(); x.arc(T[0] * w + r.ex * pxcm, T[1] * h + r.ey * pxcm, 5 * k, 0, 7); x.fill(); });
+    const cx = w / 2 + aim.X * pxcm, cy = h / 2 + aim.Y * pxcm, fl = performance.now() - aim.flash < 150;
+    x.strokeStyle = fl ? '#ff4040' : '#3ddc84'; x.lineWidth = 3 * k;
+    x.beginPath(); x.moveTo(cx - 22 * k, cy); x.lineTo(cx - 6 * k, cy); x.moveTo(cx + 6 * k, cy); x.lineTo(cx + 22 * k, cy);
+    x.moveTo(cx, cy - 22 * k); x.lineTo(cx, cy - 6 * k); x.moveTo(cx, cy + 6 * k); x.lineTo(cx, cy + 22 * k); x.stroke();
+    ring(cx, cy, 14 * k, x.strokeStyle);
+    aim.log.push([performance.now() | 0, aim.X.toFixed(1), aim.Y.toFixed(1)]); if (aim.log.length > 200) aim.log.shift();
+  }
+  $('aimTxt').textContent = txt; $('aimSub').textContent = sub + (camPos() ? '' : '  (המצלמה לא רואה את הרובה: המיקום לא מתוקן)');
+  requestAnimationFrame(aimLoop);
+}
+function startAim() { aim.step = 1; aim.warn = ''; $('aim').classList.add('on'); try { document.documentElement.requestFullscreen(); } catch (e) {} requestAnimationFrame(aimLoop); }
+function stopAim() { $('aim').classList.remove('on'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+
+// ---------- data to Claude (ntfy relay) ----------
+let teleLast = 0;
+function tele(extra) {
+  if (!$('tele').checked) return;
+  const h = hist.length || 1, g = gunLeds(), d = distance(g);
+  const body = [
+    (extra ? '[' + extra + '] ' : '') + new Date().toLocaleTimeString(),
+    'cam ' + W + 'x' + H + ' fps ' + fps.toFixed(0) + ' thr ' + $('thr').value + ' exp ' + ($('expBox').hidden ? 'n/a' : Math.round($('exp').value)) + ' gun3=' + Math.round(hist.filter(x => x.g === 3).length / h * 100) + '% rej=' + (hist.reduce((a, x) => a + x.rej, 0) / h).toFixed(1) + ' dist=' + (d ? d.m.toFixed(2) : '-') + ' leds=' + g.map(t => (t.name || '?') + '(' + t.x.toFixed(0) + ',' + t.y.toFixed(0) + ')').join(''),
+    'ble ' + (gun.on ? 'on' : 'off') + ' rate ' + gun.rate.toFixed(0) + ' lost ' + gun.lost + ' q=' + gun.q.map(v => v.toFixed(3)) + ' a=' + gun.a.map(v => v.toFixed(2)) + ' trig ' + gun.trig + ' shots ' + gun.shots,
+    'aim step ' + aim.step + ' X ' + aim.X.toFixed(1) + ' Y ' + aim.Y.toFixed(1) + ' yaw ' + ((aim.yaw || 0) * 57.3).toFixed(1) + ' pitch ' + ((aim.pitch || 0) * 57.3).toFixed(1) + ' inv ' + $('invX').checked + '/' + $('invY').checked + ' scr ' + $('scr').value
+  ].join('\n');
+  fetch('https://ntfy.sh/' + TOPIC, {method: 'POST', body}).then(r => { $('teleS').textContent = r.ok ? 'נשלח ' + new Date().toLocaleTimeString() : 'שליחה נכשלה (' + r.status + ')'; }).catch(() => { $('teleS').textContent = 'שליחה נכשלה'; });
+}
+setInterval(() => { if (running || gun.on) tele(); }, 15000);
+
+$('bt').addEventListener('click', connectGun);
+$('aimGo').addEventListener('click', startAim);
+$('aimExit').addEventListener('click', stopAim);
 
 $('go').addEventListener('click', () => start());
 $('cam').addEventListener('change', e => start(e.target.value));
