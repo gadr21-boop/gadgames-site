@@ -121,6 +121,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 <label>רוחב המסך שמכוונים אליו (ס״מ)<input type="number" id="scr" value="34" step="1" min="10"></label>
 <label>מרחק אם המצלמה לא מודדת (ס״מ)<input type="number" id="dd" value="100" step="10" min="30"></label>
 </div>
+<label><span><input type="checkbox" id="mir"> המצלמה מראה תמונת מראה (כמו סלפי)</span></label>
 <label><span><input type="checkbox" id="invX"> להפוך שמאל־ימין</span></label>
 <label><span><input type="checkbox" id="invY"> להפוך למעלה־למטה</span></label>
 <label><span><input type="checkbox" id="tele" checked> לשלוח נתונים ל־Claude כל 15 שניות</span></label>
@@ -301,7 +302,8 @@ function gunLeds() {
   const g = tracks.filter(t => t.gun).sort((a, b) => b.pulses.length - a.pulses.length).slice(0, 3);
   if (g.length === 3) {
     const byY = [...g].sort((a, b) => a.y - b.y);
-    const topTwo = byY.slice(0, 2).sort((a, b) => b.x - a.x); // camera faces the player: player's left is image right
+    // camera faces the player: player's left is image right, unless the camera mirrors the picture
+    const topTwo = byY.slice(0, 2).sort((a, b) => $('mir').checked ? a.x - b.x : b.x - a.x);
     topTwo[0].name = 'שמאל'; topTwo[1].name = 'ימין'; byY[2].name = 'תחתון';
   } else g.forEach(t => { t.name = ''; });
   return g;
@@ -430,7 +432,8 @@ function report() {
 
 // ---------- Bluetooth gun + aim test ----------
 const SVC = 'a3c87500-8ed3-4bdf-8a39-a01bebede295', CHR = 'a3c87501-8ed3-4bdf-8a39-a01bebede295';
-const TOPIC = 'nerf-lab-g7q2x9k4m1';
+const TEL = 'a3c87502-8ed3-4bdf-8a39-a01bebede295';
+let telCh = null, telBusy = false;
 const gun = {q: [1, 0, 0, 0], a: [0, 0, 1], trig: false, shots: null, seq: -1, pkts: 0, lost: 0, rate: 0, on: false, rt: performance.now(), rp: 0};
 const V = {
   dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
@@ -455,6 +458,7 @@ async function connectGun() {
     const ch = await (await srv.getPrimaryService(SVC)).getCharacteristic(CHR);
     ch.addEventListener('characteristicvaluechanged', e => onPkt(e.target.value));
     await ch.startNotifications();
+    try { telCh = await (await srv.getPrimaryService(SVC)).getCharacteristic(TEL); } catch (e) { telCh = null; }
     gun.on = true; $('btS').textContent = 'מחובר ✓'; $('aimGo').disabled = false;
     tele('gun connected');
   } catch (e) { $('btS').textContent = 'נכשל: ' + e.message; }
@@ -519,7 +523,7 @@ function crosshair() {
   const D = distCm();
   let X = D * Math.tan(Math.max(-1.3, Math.min(1.3, yaw))), Y = -D * Math.tan(Math.max(-1.3, Math.min(1.3, pitch)));
   const p = camPos();
-  if (p && aim.p0) { const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2); X += -(p.x - aim.p0.x) * D / f; Y += (p.y - aim.p0.y) * D / f; }
+  if (p && aim.p0) { const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2); X += ($('mir').checked ? 1 : -1) * (p.x - aim.p0.x) * D / f; Y += (p.y - aim.p0.y) * D / f; }
   if ($('invX').checked) X = -X;
   if ($('invY').checked) Y = -Y;
   aim.X = X; aim.Y = Y; aim.yaw = yaw; aim.pitch = pitch;
@@ -532,7 +536,7 @@ function aimLoop() {
   const w = c.width, h = c.height, k = devicePixelRatio, pxcm = w / +$('scr').value;
   x.fillStyle = '#05070a'; x.fillRect(0, 0, w, h);
   const ring = (px, py, r, col) => { x.strokeStyle = col; x.lineWidth = 3 * k; x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.stroke(); };
-  let txt = '', sub = 'דף מלא: לחץ F11 בדפדפן. הנתונים נשלחים ל־Claude.';
+  let txt = '', sub = 'הנתונים נשלחים ל־Claude דרך הרובה.';
   if (aim.step === 1) { ring(w / 2, h / 2, 26 * k, '#ff4040'); ring(w / 2, h / 2, 4 * k, '#ff4040'); txt = 'כוון לעיגול האדום במרכז, ולחץ על ההדק'; }
   else if (aim.step === 2) { txt = 'עכשיו הרם את הקנה לכיוון התקרה, ולחץ שוב על ההדק'; if (aim.warn) sub = aim.warn; }
   else {
@@ -554,7 +558,18 @@ function aimLoop() {
 function startAim() { aim.step = 1; aim.warn = ''; $('aim').classList.add('on'); try { document.documentElement.requestFullscreen(); } catch (e) {} requestAnimationFrame(aimLoop); }
 function stopAim() { $('aim').classList.remove('on'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 
-// ---------- data to Claude (ntfy relay) ----------
+// ---------- data to Claude: the page writes text to the gun over Bluetooth, the gun saves it ----------
+async function sendViaGun(text) {
+  if (!telCh || !gun.on) { $('teleS').textContent = 'הנתונים נשלחים דרך הרובה: צריך לחבר את הרובה'; return; }
+  if (telBusy) return;
+  telBusy = true;
+  try {
+    const bytes = new TextEncoder().encode(text);
+    for (let i = 0; i < bytes.length; i += 20) await telCh.writeValueWithResponse(bytes.slice(i, i + 20));
+    $('teleS').textContent = 'נשלח דרך הרובה ' + new Date().toLocaleTimeString();
+  } catch (e) { $('teleS').textContent = 'שליחה נכשלה: ' + e.message; }
+  telBusy = false;
+}
 let teleLast = 0;
 function tele(extra) {
   if (!$('tele').checked) return;
@@ -563,9 +578,9 @@ function tele(extra) {
     (extra ? '[' + extra + '] ' : '') + new Date().toLocaleTimeString(),
     'cam ' + W + 'x' + H + ' fps ' + fps.toFixed(0) + ' thr ' + $('thr').value + ' exp ' + ($('expBox').hidden ? 'n/a' : Math.round($('exp').value)) + ' gun3=' + Math.round(hist.filter(x => x.g === 3).length / h * 100) + '% rej=' + (hist.reduce((a, x) => a + x.rej, 0) / h).toFixed(1) + ' dist=' + (d ? d.m.toFixed(2) : '-') + ' leds=' + g.map(t => (t.name || '?') + '(' + t.x.toFixed(0) + ',' + t.y.toFixed(0) + ')').join(''),
     'ble ' + (gun.on ? 'on' : 'off') + ' rate ' + gun.rate.toFixed(0) + ' lost ' + gun.lost + ' q=' + gun.q.map(v => v.toFixed(3)) + ' a=' + gun.a.map(v => v.toFixed(2)) + ' trig ' + gun.trig + ' shots ' + gun.shots,
-    'aim step ' + aim.step + ' X ' + aim.X.toFixed(1) + ' Y ' + aim.Y.toFixed(1) + ' yaw ' + ((aim.yaw || 0) * 57.3).toFixed(1) + ' pitch ' + ((aim.pitch || 0) * 57.3).toFixed(1) + ' inv ' + $('invX').checked + '/' + $('invY').checked + ' scr ' + $('scr').value
+    'mirror ' + $('mir').checked + ' aim step ' + aim.step + ' X ' + aim.X.toFixed(1) + ' Y ' + aim.Y.toFixed(1) + ' yaw ' + ((aim.yaw || 0) * 57.3).toFixed(1) + ' pitch ' + ((aim.pitch || 0) * 57.3).toFixed(1) + ' inv ' + $('invX').checked + '/' + $('invY').checked + ' scr ' + $('scr').value
   ].join('\n');
-  fetch('https://ntfy.sh/' + TOPIC, {method: 'POST', body}).then(r => { $('teleS').textContent = r.ok ? 'נשלח ' + new Date().toLocaleTimeString() : 'שליחה נכשלה (' + r.status + ')'; }).catch(() => { $('teleS').textContent = 'שליחה נכשלה'; });
+  sendViaGun('=== ' + body + '\n');
 }
 setInterval(() => { if (running || gun.on) tele(); }, 15000);
 
@@ -580,7 +595,9 @@ $('thr').addEventListener('input', e => { $('thrV').textContent = e.target.value
 $('exp').addEventListener('input', e => { setExposure(+e.target.value); save({exp: +e.target.value}); });
 $('sp').addEventListener('change', e => save({sp: +e.target.value}));
 $('fov').addEventListener('change', e => save({fov: +e.target.value}));
-{ const s = loadSaved(); if (s.sp) $('sp').value = s.sp; if (s.fov) $('fov').value = s.fov; }
+{ const s = loadSaved(); if (s.sp) $('sp').value = s.sp; if (s.fov) $('fov').value = s.fov; if (s.mir) $('mir').checked = true; if (s.scr) $('scr').value = s.scr; }
+$('mir').addEventListener('change', e => save({mir: e.target.checked}));
+$('scr').addEventListener('change', e => save({scr: +e.target.value}));
 $('fs').addEventListener('click', () => { const s = $('stage'); (document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen()).catch(() => {}); });
 $('copy').addEventListener('click', async () => {
   const txt = report();
