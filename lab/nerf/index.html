@@ -12,11 +12,11 @@
 :root{color-scheme:dark;--bg:#0b0f14;--panel:#131a24;--line:#263244;--ink:#e8edf3;--muted:#9aa6b8;--led:#ff4040;--ok:#3ddc84;--warn:#ffb020}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Heebo,system-ui,sans-serif}
-.num,code{font-family:"Space Grotesk",ui-monospace,monospace;direction:ltr;unicode-bidi:isolate}
+.num{font-family:"Space Grotesk",ui-monospace,monospace;direction:ltr;unicode-bidi:isolate}
 header{padding:16px 20px 8px;max-width:1400px;margin:0 auto}
 h1{font:800 clamp(26px,4vw,40px)/1.1 Heebo,sans-serif;margin:0 0 4px}
 h1 b{color:var(--led)}
-header p{margin:0;color:var(--muted)}
+header p{margin:0;color:var(--muted);max-width:80ch}
 main{max-width:1400px;margin:0 auto;padding:12px 20px 40px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px}
 @media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
 .stage{position:relative;background:#000;border:1px solid var(--line);border-radius:10px;overflow:hidden;align-self:start}
@@ -24,7 +24,9 @@ main{max-width:1400px;margin:0 auto;padding:12px 20px 40px;display:grid;grid-tem
 .stage:fullscreen{display:grid;place-items:center;border:0}
 .stage:fullscreen canvas{max-height:100vh;width:auto;max-width:100vw}
 #hint{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:18px;text-align:center;padding:20px;min-height:280px}
-#big{position:absolute;top:10px;inset-inline-start:10px;background:rgba(0,0,0,.65);padding:6px 12px;border-radius:8px;font:600 22px "Space Grotesk",sans-serif;direction:ltr}
+#big{position:absolute;top:10px;inset-inline-start:10px;background:rgba(0,0,0,.7);padding:6px 12px;border-radius:8px;font:700 20px Heebo,sans-serif}
+#shot{position:absolute;inset:0;border:10px solid var(--led);opacity:0;transition:opacity .25s;pointer-events:none}
+#shot.on{opacity:1;transition:none}
 aside{display:grid;gap:14px;align-content:start}
 .box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
 .box h2{font-size:16px;margin:0 0 10px}
@@ -33,34 +35,35 @@ input[type=range]{width:100%;accent-color:var(--led)}
 select,input[type=number]{font:inherit;font-size:16px;background:#0b0f14;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px}
 button{font:inherit;font-weight:700;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:#1b2433;color:var(--ink);cursor:pointer}
 button.primary{background:var(--led);border-color:var(--led);color:#fff}
+button:disabled{opacity:.5;cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #7fb0ff;outline-offset:2px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row>*{flex:1 1 auto}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:start}
-th{color:var(--muted);font-weight:500}
 .stat{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:15px}
 .stat span:first-child{color:var(--muted)}
 .bar{height:8px;background:#0b0f14;border-radius:4px;overflow:hidden;margin:2px 0 8px}
 .bar i{display:block;height:100%;background:var(--ok);width:0}
+#calMsg{font-size:14px;color:var(--warn);margin-top:8px;min-height:1.4em}
 .checks{grid-column:1/-1}
 .checks ol{margin:0;padding-inline-start:22px;display:grid;gap:8px}
-.checks li b{color:var(--ink)}
 .checks li{color:var(--muted)}
+.checks li b{color:var(--ink)}
 .note{color:var(--muted);font-size:13px;margin:6px 0 0}
 #copied{color:var(--ok);font-size:14px}
+details summary{cursor:pointer;color:var(--muted);font-size:14px}
 </style>
 </head>
 <body>
 <header>
 <h1>בדיקת מצלמה לרובה <b>●●●</b></h1>
-<p>המצלמה של המחשב מחפשת את שלוש הנוריות בחזית הרובה, מסמנת אותן ומודדת כמה יציב הזיהוי ומאיזה מרחק.</p>
+<p>הרובה מהבהב בחתימה קבועה: שלוש פעמים בשנייה כל הנוריות נכבות לרגע. הדף מזהה רק נקודות שמהבהבות ככה, ומתעלם מכל אור אחר בחדר.</p>
 </header>
 <main>
 <section class="stage" id="stage">
 <canvas id="view" width="1280" height="720"></canvas>
 <div id="big" hidden></div>
+<div id="shot"></div>
 <div id="hint">לחץ "הפעל מצלמה" ואשר גישה למצלמה</div>
 </section>
 
@@ -69,40 +72,42 @@ th{color:var(--muted);font-weight:500}
 <h2>מצלמה</h2>
 <div class="row"><button class="primary" id="go">הפעל מצלמה</button><button id="fs">מסך מלא</button></div>
 <label style="margin-top:10px">איזו מצלמה<select id="cam"><option>עוד לא הופעלה</option></select></label>
-<div id="expBox" hidden>
-<label>חשיפה (נמוך = חדר חשוך, נוריות בולטות) <span class="num" id="expV"></span><input type="range" id="exp"></label>
-<button id="expAuto">חשיפה אוטומטית</button>
-</div>
+<button id="cal" disabled style="width:100%">כיול אוטומטי (15 שניות)</button>
+<div id="calMsg">בכיול: להחזיק את הרובה דלוק מול המצלמה, במרחק משחק, בלי לזוז.</div>
 </div>
 
 <div class="box">
-<h2>זיהוי</h2>
-<label>סף בהירות <span class="num" id="thrV">200</span><input type="range" id="thr" min="80" max="255" value="200"></label>
-<label>מה לחפש<select id="mode"><option value="red">נקודות אדומות בלבד</option><option value="any">כל נקודה בהירה</option></select></label>
-<label><span><input type="checkbox" id="dim" checked> להחשיך את התמונה כדי שהסימונים יבלטו</span></label>
+<h2>מה רואים</h2>
+<div class="stat"><span>נוריות של רובה 1</span><span class="num" id="g">–</span></div>
+<div class="stat"><span>אורות אחרים שנפסלו</span><span class="num" id="rej">–</span></div>
+<div class="stat"><span>מרחק משוער</span><span class="num" id="dist">–</span></div>
+<div class="stat"><span>יריות שזוהו</span><span class="num" id="shots">0</span></div>
+<p class="note">ב־10 השניות האחרונות:</p>
+<div class="stat"><span>שלוש הנוריות מזוהות</span><span class="num" id="r3">–</span></div><div class="bar"><i id="b3"></i></div>
+<div class="stat"><span>לפחות נורית אחת</span><span class="num" id="r1">–</span></div><div class="bar"><i id="b1"></i></div>
+<div class="stat"><span>פריימים בשנייה · זמן עיבוד</span><span class="num" id="fps">–</span></div>
 </div>
 
 <div class="box">
-<h2>מדידה</h2>
+<h2>הגדרות</h2>
 <div class="two">
 <label>מרחק בין שתי הנוריות העליונות (ס״מ)<input type="number" id="sp" value="2.5" step="0.1" min="0.5"></label>
-<label>זווית שדה ראייה של המצלמה (מעלות)<input type="number" id="fov" value="70" step="1" min="30" max="120"></label>
+<label>שדה ראייה של המצלמה (מעלות)<input type="number" id="fov" value="70" step="1" min="30" max="120"></label>
 </div>
-<div class="stat"><span>פריימים בשנייה</span><span class="num" id="fps">–</span></div>
-<div class="stat"><span>רזולוציה</span><span class="num" id="res">–</span></div>
-<div class="stat"><span>נקודות שזוהו עכשיו</span><span class="num" id="n">–</span></div>
-<div class="stat"><span>מרחק בין העליונות (פיקסלים)</span><span class="num" id="dpx">–</span></div>
-<div class="stat"><span>מרחק משוער של הרובה</span><span class="num" id="dist">–</span></div>
-<p class="note">ב־10 השניות האחרונות:</p>
-<div class="stat"><span>בדיוק 3 נקודות</span><span class="num" id="r3">–</span></div><div class="bar"><i id="b3"></i></div>
-<div class="stat"><span>לפחות נקודה אחת</span><span class="num" id="r1">–</span></div><div class="bar"><i id="b1"></i></div>
-<div class="stat"><span>נקודות מיותרות (אורות אחרים)</span><span class="num" id="rx">–</span></div>
-<table><thead><tr><th>#</th><th>x</th><th>y</th><th>גודל</th></tr></thead><tbody id="tb"></tbody></table>
+<details>
+<summary>כיוון ידני (בדרך כלל לא צריך)</summary>
+<div id="expBox" hidden style="margin-top:10px">
+<label>חשיפה <span class="num" id="expV"></span><input type="range" id="exp"></label>
+</div>
+<label style="margin-top:10px">סף בהירות <span class="num" id="thrV">200</span><input type="range" id="thr" min="60" max="255" value="200"></label>
+<label>מה לחפש<select id="mode"><option value="red">נקודות אדומות</option><option value="any">כל נקודה בהירה</option></select></label>
+<label><span><input type="checkbox" id="dim" checked> להחשיך את התמונה</span></label>
+</details>
 </div>
 
 <div class="box">
 <h2>דוח</h2>
-<p class="note" style="margin-top:0">אחרי כל בדיקה מהרשימה למטה, לחץ והדבק לי את הדוח בצ׳אט.</p>
+<p class="note" style="margin-top:0">אחרי כל בדיקה, לחץ והדבק לי את הדוח בצ׳אט.</p>
 <div class="row" style="margin-top:8px"><button id="copy">העתק דוח</button></div>
 <div id="copied" aria-live="polite"></div>
 </div>
@@ -111,13 +116,13 @@ th{color:var(--muted);font-weight:500}
 <section class="box checks">
 <h2>מה בודקים, לפי הסדר</h2>
 <ol>
-<li><b>הכנה:</b> הרובה דלוק (שלוש הנוריות דולקות כל הזמן). המחשב מתחת לטלוויזיה, המצלמה פונה לחדר. אם יש פס "חשיפה", להוריד אותו עד שהחדר כמעט שחור והנוריות עדיין מסומנות.</li>
-<li><b>3 מטרים, מכוון למרכז המסך:</b> שלוש נקודות מסומנות, ו"בדיוק 3 נקודות" מעל 95%. להעתיק דוח.</li>
-<li><b>לכוון לארבע הפינות של המסך,</b> כמה שניות בכל פינה: הנקודות לא נעלמות. להעתיק דוח.</li>
-<li><b>בעמידה ובישיבה,</b> ובשני הצדדים של החדר: הרובה נשאר בתוך התמונה.</li>
-<li><b>מרחק משוער:</b> למדוד בסרט מטר את המרחק האמיתי מהמצלמה לרובה ולהשוות. לכתוב לי את שני המספרים.</li>
-<li><b>אורות בחדר:</b> להדליק את האורות הרגילים, ואם יש חלון, גם ביום. כמה "נקודות מיותרות" מופיעות?</li>
-<li><b>ירייה:</b> בכל בום שלוש הנוריות נכבות לרגע. רואים את זה על המסך?</li>
+<li><b>הכנה:</b> הרובה דלוק. המחשב במקום שלו, המצלמה פונה לחדר. לחץ "הפעל מצלמה".</li>
+<li><b>כיול:</b> להחזיק את הרובה במרחק משחק, מכוון למצלמה, וללחוץ "כיול אוטומטי". לא לזוז עד שכתוב "סיום". ההגדרות נשמרות לפעם הבאה.</li>
+<li><b>מכוון למרכז המסך:</b> שלוש נוריות מסומנות בירוק עם שמות, ו"שלוש הנוריות מזוהות" מעל 95%. להעתיק דוח.</li>
+<li><b>לכוון לארבע פינות המסך,</b> כמה שניות בכל פינה. להעתיק דוח.</li>
+<li><b>בעמידה ובישיבה,</b> ובשני צידי החדר.</li>
+<li><b>מרחק:</b> למדוד בסרט מטר את המרחק האמיתי ולהשוות למשוער. לכתוב לי את שני המספרים.</li>
+<li><b>יריות:</b> בכל בום המסגרת מהבהבת באדום, והמונה עולה באחד.</li>
 </ol>
 </section>
 </main>
@@ -128,24 +133,40 @@ const $ = id => document.getElementById(id);
 const view = $('view'), vctx = view.getContext('2d');
 const work = document.createElement('canvas'), wctx = work.getContext('2d', {willReadFrequently: true});
 const video = document.createElement('video'); video.playsInline = true; video.muted = true;
-let stream = null, track = null, running = false, W = 0, H = 0, mask = null, stack = null;
-let frames = 0, fpsT = performance.now(), fps = 0, hist = [], last = [];
+
+// Gun 1 signature: all LEDs dark ~50 ms, 3 times a second. Shot: dark ~150 ms.
+const GUN = {rateMin: 2, rateMax: 4.6, pulseMax: 110, shotMin: 110, shotMax: 320};
+const KEY = 'nerf-cam-settings';
+
+let stream = null, track = null, running = false, W = 0, H = 0, w2 = 0, h2 = 0;
+let mask = null, stack = null, tracks = [], nextId = 1;
+let frames = 0, fpsT = performance.now(), fps = 0, procMs = 0, hist = [], shots = 0, lastShot = 0;
+let calibrating = false;
+
+function loadSaved() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } }
+function save(o) { try { localStorage.setItem(KEY, JSON.stringify(Object.assign(loadSaved(), o))); } catch (e) {} }
 
 async function start(deviceId) {
   stop();
+  const saved = loadSaved();
   const v = {width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 60}};
-  if (deviceId) v.deviceId = {exact: deviceId};
+  if (deviceId || saved.cam) v.deviceId = deviceId ? {exact: deviceId} : {ideal: saved.cam};
   try { stream = await navigator.mediaDevices.getUserMedia({audio: false, video: v}); }
   catch (e) { $('hint').hidden = false; $('hint').textContent = 'אין גישה למצלמה (' + e.name + '). צריך לאשר גישה בדפדפן.'; return; }
   track = stream.getVideoTracks()[0];
   video.srcObject = stream; await video.play();
-  W = video.videoWidth; H = video.videoHeight;
+  W = video.videoWidth; H = video.videoHeight; w2 = W >> 1; h2 = H >> 1;
   view.width = work.width = W; view.height = work.height = H;
-  mask = new Uint8Array(W * H); stack = new Int32Array(W * H);
-  $('hint').hidden = true; $('big').hidden = false;
-  $('res').textContent = W + '×' + H;
+  mask = new Uint8Array(w2 * h2); stack = new Int32Array(w2 * h2);
+  $('hint').hidden = true; $('big').hidden = false; $('cal').disabled = false;
   await listCams(); setupExposure();
-  hist = []; running = true; requestAnimationFrame(loop);
+  const s = loadSaved();
+  if (s.cam === track.getSettings().deviceId) {
+    if (s.thr) { $('thr').value = s.thr; $('thrV').textContent = s.thr; }
+    if (s.exp && !$('expBox').hidden) await setExposure(s.exp);
+    $('calMsg').textContent = 'נטענו הגדרות מהכיול הקודם.';
+  }
+  tracks = []; hist = []; running = true; requestAnimationFrame(loop);
 }
 function stop() { running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 
@@ -155,118 +176,218 @@ async function listCams() {
   sel.textContent = '';
   ds.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('מצלמה ' + (i + 1)); if (d.deviceId === cur) o.selected = true; sel.appendChild(o); });
 }
+function expCaps() {
+  const c = track && track.getCapabilities ? track.getCapabilities() : {};
+  return c.exposureTime && c.exposureMode && c.exposureMode.includes('manual') ? c.exposureTime : null;
+}
 function setupExposure() {
-  const caps = track.getCapabilities ? track.getCapabilities() : {};
-  const ok = caps.exposureTime && caps.exposureMode && caps.exposureMode.includes('manual');
-  $('expBox').hidden = !ok;
-  if (ok) { const r = $('exp'); r.min = caps.exposureTime.min; r.max = caps.exposureTime.max; r.step = caps.exposureTime.step || 1; r.value = track.getSettings().exposureTime || caps.exposureTime.min; $('expV').textContent = r.value; }
+  const c = expCaps(); $('expBox').hidden = !c;
+  if (c) { const r = $('exp'); r.min = c.min; r.max = c.max; r.step = c.step || 1; r.value = track.getSettings().exposureTime || c.min; $('expV').textContent = r.value; }
+}
+async function setExposure(v) {
+  $('exp').value = v; $('expV').textContent = Math.round(v);
+  try { await track.applyConstraints({advanced: [{exposureMode: 'manual', exposureTime: +v}]}); } catch (e) {}
 }
 
+// Detection on a half-resolution grid, then sub-pixel centroid at full resolution.
 function detect() {
   wctx.drawImage(video, 0, 0, W, H);
   const d = wctx.getImageData(0, 0, W, H).data;
-  const thr = +$('thr').value, red = $('mode').value === 'red', N = W * H;
-  for (let p = 0, i = 0; p < N; p++, i += 4) {
-    const r = d[i], g = d[i + 1], b = d[i + 2];
-    mask[p] = red ? ((r >= thr && ((r >= g + 25 && r >= b + 25) || (g >= thr && b >= thr))) ? 1 : 0)
-                  : ((r >= thr || g >= thr || b >= thr) ? 1 : 0);
-  }
-  const blobs = [];
-  for (let p = 0; p < N; p++) {
+  const thr = +$('thr').value, red = $('mode').value === 'red';
+  const hit = i => { const r = d[i], g = d[i + 1], b = d[i + 2];
+    return red ? (r >= thr && ((r >= g + 25 && r >= b + 25) || (g >= thr && b >= thr)))
+               : (r >= thr || g >= thr || b >= thr); };
+  for (let y = 0, p = 0; y < h2; y++) for (let x = 0; x < w2; x++, p++) mask[p] = hit(((y * 2) * W + x * 2) * 4) ? 1 : 0;
+  const out = [];
+  for (let p = 0; p < w2 * h2; p++) {
     if (!mask[p]) continue;
-    let top = 0, n = 0, sx = 0, sy = 0, sw = 0;
+    let top = 0, n = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
     stack[top++] = p; mask[p] = 0;
     while (top) {
-      const q = stack[--top], x = q % W, y = (q - x) / W, i = q * 4;
-      const w = Math.max(d[i], d[i + 1], d[i + 2]);
-      n++; sx += x * w; sy += y * w; sw += w;
+      const q = stack[--top], x = q % w2, y = (q - x) / w2; n++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       if (x > 0 && mask[q - 1]) { mask[q - 1] = 0; stack[top++] = q - 1; }
-      if (x < W - 1 && mask[q + 1]) { mask[q + 1] = 0; stack[top++] = q + 1; }
-      if (y > 0 && mask[q - W]) { mask[q - W] = 0; stack[top++] = q - W; }
-      if (y < H - 1 && mask[q + W]) { mask[q + W] = 0; stack[top++] = q + W; }
+      if (x < w2 - 1 && mask[q + 1]) { mask[q + 1] = 0; stack[top++] = q + 1; }
+      if (y > 0 && mask[q - w2]) { mask[q - w2] = 0; stack[top++] = q - w2; }
+      if (y < h2 - 1 && mask[q + w2]) { mask[q + w2] = 0; stack[top++] = q + w2; }
     }
-    if (n >= 2 && n <= 4000) blobs.push({x: sx / sw, y: sy / sw, a: n});
+    if (n > 1500) continue;
+    let sx = 0, sy = 0, sw = 0;
+    const X0 = Math.max(0, x0 * 2 - 2), X1 = Math.min(W - 1, x1 * 2 + 3), Y0 = Math.max(0, y0 * 2 - 2), Y1 = Math.min(H - 1, y1 * 2 + 3);
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+      const i = (y * W + x) * 4; if (!hit(i)) continue;
+      const w = Math.max(d[i], d[i + 1], d[i + 2]); sx += x * w; sy += y * w; sw += w;
+    }
+    if (sw) out.push({x: sx / sw, y: sy / sw, a: n * 4});
   }
-  blobs.sort((a, b) => b.a - a.a);
-  return blobs.slice(0, 10);
+  return out;
 }
 
-function draw(blobs) {
-  vctx.globalAlpha = $('dim').checked ? 0.35 : 1;
+// Tracks follow each spot over time and record when it goes dark, to read its signature.
+function updateTracks(cands, now) {
+  const R = Math.max(25, W / 35);
+  const used = new Uint8Array(cands.length);
+  for (const t of tracks) {
+    let best = -1, bd = R;
+    cands.forEach((c, k) => { if (used[k]) return; const dd = Math.hypot(c.x - t.x, c.y - t.y); if (dd < bd) { bd = dd; best = k; } });
+    const wasOn = t.on;
+    if (best >= 0) {
+      used[best] = 1; const c = cands[best];
+      t.x = c.x; t.y = c.y; t.a = c.a; t.on = true; t.last = now;
+      if (!wasOn && t.offAt) {
+        const dur = now - t.offAt;
+        if (dur <= GUN.pulseMax) t.pulses.push(now);
+        else if (dur >= GUN.shotMin && dur <= GUN.shotMax) t.shotAt = now;
+        t.offAt = 0;
+      }
+    } else if (wasOn) { t.on = false; t.offAt = now; }
+    while (t.pulses.length && now - t.pulses[0] > 2000) t.pulses.shift();
+    const rate = t.pulses.length / Math.min(2, Math.max(0.5, (now - t.born) / 1000));
+    t.gun = now - t.born > 900 && rate >= GUN.rateMin && rate <= GUN.rateMax;
+    t.lamp = now - t.born > 1500 && t.pulses.length === 0;
+  }
+  tracks = tracks.filter(t => now - t.last < (t.gun ? 600 : 400));
+  cands.forEach((c, k) => { if (!used[k]) tracks.push({id: nextId++, x: c.x, y: c.y, a: c.a, on: true, last: now, born: now, offAt: 0, pulses: [], gun: false, lamp: false, shotAt: 0}); });
+}
+
+function gunLeds() {
+  const g = tracks.filter(t => t.gun).sort((a, b) => b.pulses.length - a.pulses.length).slice(0, 3);
+  if (g.length === 3) {
+    const byY = [...g].sort((a, b) => a.y - b.y);
+    const topTwo = byY.slice(0, 2).sort((a, b) => b.x - a.x); // camera faces the player: player's left is image right
+    topTwo[0].name = 'שמאל'; topTwo[1].name = 'ימין'; byY[2].name = 'תחתון';
+  } else g.forEach(t => { t.name = ''; });
+  return g;
+}
+
+function distance(g) {
+  if (g.length < 2) return null;
+  const top = g.length === 3 ? [...g].sort((a, b) => a.y - b.y).slice(0, 2) : g;
+  const dpx = Math.hypot(top[0].x - top[1].x, top[0].y - top[1].y);
+  const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2);
+  return {dpx, m: f * (+$('sp').value) / dpx / 100};
+}
+
+function draw(cands, g) {
+  vctx.globalAlpha = $('dim').checked ? 0.3 : 1;
   vctx.drawImage(video, 0, 0, W, H);
   vctx.globalAlpha = 1;
   const s = Math.max(1, W / 640);
-  blobs.forEach((b, k) => {
-    const lead = k < 3;
-    vctx.strokeStyle = lead ? '#3ddc84' : '#ffb020';
-    vctx.lineWidth = 2 * s;
-    vctx.beginPath(); vctx.arc(b.x, b.y, Math.max(10 * s, Math.sqrt(b.a) * 1.5), 0, Math.PI * 2); vctx.stroke();
-    vctx.fillStyle = vctx.strokeStyle; vctx.font = (14 * s) + 'px Space Grotesk, sans-serif';
-    vctx.fillText(String(k + 1), b.x + 14 * s, b.y - 10 * s);
-  });
-}
-
-function measure(blobs) {
-  const lead = blobs.slice(0, 3);
-  let dpx = null, dist = null;
-  if (lead.length >= 2) {
-    const topTwo = [...lead].sort((a, b) => a.y - b.y).slice(0, 2);
-    dpx = Math.hypot(topTwo[0].x - topTwo[1].x, topTwo[0].y - topTwo[1].y);
-    const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2);
-    dist = f * (+$('sp').value) / dpx / 100;
+  vctx.lineWidth = 1.5 * s;
+  for (const t of tracks) {
+    if (t.gun) continue;
+    vctx.strokeStyle = t.lamp ? 'rgba(255,176,32,.7)' : 'rgba(154,166,184,.6)';
+    const r = 6 * s;
+    vctx.beginPath(); vctx.moveTo(t.x - r, t.y - r); vctx.lineTo(t.x + r, t.y + r); vctx.moveTo(t.x + r, t.y - r); vctx.lineTo(t.x - r, t.y + r); vctx.stroke();
   }
-  return {dpx, dist};
+  vctx.lineWidth = 2.5 * s; vctx.strokeStyle = '#3ddc84'; vctx.fillStyle = '#3ddc84';
+  vctx.font = '700 ' + (15 * s) + 'px Heebo, sans-serif'; vctx.textAlign = 'center';
+  for (const t of g) {
+    vctx.beginPath(); vctx.arc(t.x, t.y, Math.max(11 * s, Math.sqrt(t.a)), 0, Math.PI * 2); vctx.stroke();
+    if (t.name) vctx.fillText(t.name, t.x, t.y - 16 * s);
+  }
+  if (g.length === 3) {
+    vctx.strokeStyle = 'rgba(61,220,132,.5)'; vctx.lineWidth = 1.5 * s; vctx.beginPath();
+    vctx.moveTo(g[0].x, g[0].y); vctx.lineTo(g[1].x, g[1].y); vctx.lineTo(g[2].x, g[2].y); vctx.closePath(); vctx.stroke();
+  }
 }
 
-function loop(t) {
+function loop() {
   if (!running) return;
   if (video.readyState >= 2) {
-    const blobs = detect(); last = blobs; draw(blobs);
-    const now = performance.now(); frames++;
+    const t0 = performance.now();
+    const cands = detect();
+    const now = performance.now();
+    updateTracks(cands, now);
+    const g = gunLeds();
+    procMs = procMs * 0.9 + (performance.now() - t0) * 0.1;
+    if (g.some(t => t.shotAt && now - t.shotAt < 80) && now - lastShot > 400) {
+      lastShot = now; shots++; $('shots').textContent = shots;
+      const el = $('shot'); el.classList.add('on'); setTimeout(() => el.classList.remove('on'), 120);
+    }
+    draw(cands, g);
+    frames++;
     if (now - fpsT >= 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; }
-    hist.push({t: now, n: blobs.length});
+    const rej = tracks.filter(t => t.lamp).length;
+    hist.push({t: now, g: g.length, rej});
     while (hist.length && now - hist[0].t > 10000) hist.shift();
-    const m = measure(blobs);
     const h = hist.length || 1;
-    const r3 = hist.filter(x => x.n === 3).length / h, r1 = hist.filter(x => x.n >= 1).length / h;
-    const rx = hist.reduce((s, x) => s + Math.max(0, x.n - 3), 0) / h;
-    $('fps').textContent = fps.toFixed(0);
-    $('n').textContent = blobs.length;
-    $('dpx').textContent = m.dpx ? m.dpx.toFixed(1) : '–';
-    $('dist').textContent = m.dist ? m.dist.toFixed(2) + ' m' : '–';
+    const r3 = hist.filter(x => x.g === 3).length / h, r1 = hist.filter(x => x.g >= 1).length / h;
+    const dist = distance(g);
+    $('g').textContent = g.length + ' / 3';
+    $('rej').textContent = rej;
+    $('dist').textContent = dist ? dist.m.toFixed(2) + ' m' : '–';
     $('r3').textContent = Math.round(r3 * 100) + '%'; $('b3').style.width = (r3 * 100) + '%';
     $('r1').textContent = Math.round(r1 * 100) + '%'; $('b1').style.width = (r1 * 100) + '%';
-    $('rx').textContent = rx.toFixed(1);
-    $('big').textContent = blobs.length + ' ● ' + (m.dist ? m.dist.toFixed(2) + ' m' : '');
-    $('tb').textContent = '';
-    blobs.slice(0, 5).forEach((b, k) => {
-      const tr = document.createElement('tr');
-      [k + 1, b.x.toFixed(1), b.y.toFixed(1), b.a].forEach(v => { const td = document.createElement('td'); td.className = 'num'; td.textContent = v; tr.appendChild(td); });
-      $('tb').appendChild(tr);
-    });
+    $('fps').textContent = fps.toFixed(0) + ' · ' + procMs.toFixed(1) + 'ms';
+    $('big').textContent = calibrating ? 'מכייל…' : (g.length === 3 ? 'רובה 1 ✓' + (dist ? '  ' + dist.m.toFixed(2) + ' m' : '') : 'מחפש את הרובה… ' + g.length + '/3');
   }
   requestAnimationFrame(loop);
 }
 
+// Auto calibration: try exposures (if the camera allows), then thresholds; keep what gives
+// three gun LEDs most steadily with the fewest other spots.
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function score(ms) {
+  const now = performance.now(), hs = hist.filter(x => now - x.t <= ms);
+  if (!hs.length) return {s: -1};
+  const r3 = hs.filter(x => x.g === 3).length / hs.length;
+  const rej = hs.reduce((a, x) => a + x.rej, 0) / hs.length;
+  return {s: r3 * 100 - Math.min(rej, 20), r3, rej};
+}
+async function calibrate() {
+  if (!track || calibrating) return;
+  calibrating = true; $('cal').disabled = true;
+  const msg = t => { $('calMsg').textContent = t; };
+  const c = expCaps();
+  let bestExp = null;
+  if (c) {
+    const steps = 7, lo = Math.max(c.min, 1), hi = c.max, res = [];
+    for (let i = 0; i < steps; i++) {
+      const v = lo * Math.pow(hi / lo, i / (steps - 1));
+      msg('בודק חשיפה ' + (i + 1) + ' מתוך ' + steps + '… לא לזוז');
+      await setExposure(v); tracks = []; await wait(1700);
+      res.push({v, ...score(700)});
+    }
+    res.sort((a, b) => b.s - a.s || a.v - b.v);
+    bestExp = res[0].v; await setExposure(bestExp);
+  }
+  const ths = [110, 150, 190, 230], tr = [];
+  for (let i = 0; i < ths.length; i++) {
+    msg('בודק סף ' + (i + 1) + ' מתוך ' + ths.length + '… לא לזוז');
+    $('thr').value = ths[i]; $('thrV').textContent = ths[i]; tracks = []; await wait(1500);
+    tr.push({v: ths[i], ...score(600)});
+  }
+  tr.sort((a, b) => b.s - a.s || b.v - a.v);
+  const best = tr[0];
+  $('thr').value = best.v; $('thrV').textContent = best.v;
+  save({cam: track.getSettings().deviceId, thr: best.v, exp: bestExp});
+  msg(best.r3 > 0.8 ? 'סיום. שלוש הנוריות זוהו ב־' + Math.round(best.r3 * 100) + '% מהזמן. ההגדרות נשמרו.'
+                    : 'סיום, אבל הזיהוי חלש (' + Math.round(best.r3 * 100) + '%). לוודא שהרובה דלוק ופונה למצלמה, ולנסות שוב.');
+  calibrating = false; $('cal').disabled = false;
+}
+
 function report() {
-  const h = hist.length || 1, m = measure(last);
-  const lines = [
-    'Nerf camera report ' + new Date().toLocaleString(),
-    'camera: ' + ($('cam').selectedOptions[0] ? $('cam').selectedOptions[0].textContent : '?'),
-    'resolution: ' + W + 'x' + H + ', fps: ' + fps.toFixed(1),
-    'threshold: ' + $('thr').value + ', mode: ' + $('mode').value + (!$('expBox').hidden ? ', exposure: ' + $('exp').value : ', exposure: n/a'),
-    'last 10 s: exactly3=' + Math.round(hist.filter(x => x.n === 3).length / h * 100) + '%, any=' + Math.round(hist.filter(x => x.n >= 1).length / h * 100) + '%, extra per frame=' + (hist.reduce((s, x) => s + Math.max(0, x.n - 3), 0) / h).toFixed(2),
-    'top pair px: ' + (m.dpx ? m.dpx.toFixed(1) : '-') + ', est distance m: ' + (m.dist ? m.dist.toFixed(2) : '-') + ' (spacing ' + $('sp').value + ' cm, fov ' + $('fov').value + ')',
-    'blobs now: ' + last.slice(0, 6).map(b => '(' + b.x.toFixed(0) + ',' + b.y.toFixed(0) + ' a' + b.a + ')').join(' ')
-  ];
-  return lines.join('\n');
+  const h = hist.length || 1, g = gunLeds(), d = distance(g);
+  return [
+    'Nerf camera report v2 ' + new Date().toLocaleString(),
+    'camera: ' + ($('cam').selectedOptions[0] ? $('cam').selectedOptions[0].textContent : '?') + ', ' + W + 'x' + H + ', fps ' + fps.toFixed(1) + ', proc ' + procMs.toFixed(1) + ' ms',
+    'threshold ' + $('thr').value + ', mode ' + $('mode').value + ', exposure ' + ($('expBox').hidden ? 'n/a' : $('exp').value),
+    'last 10 s: gun3=' + Math.round(hist.filter(x => x.g === 3).length / h * 100) + '%, gun1+=' + Math.round(hist.filter(x => x.g >= 1).length / h * 100) + '%, rejected lights avg=' + (hist.reduce((a, x) => a + x.rej, 0) / h).toFixed(1),
+    'gun LEDs now: ' + g.map(t => (t.name || '?') + '(' + t.x.toFixed(0) + ',' + t.y.toFixed(0) + ' p' + t.pulses.length + ')').join(' '),
+    'top pair px ' + (d ? d.dpx.toFixed(1) : '-') + ', est distance ' + (d ? d.m.toFixed(2) + ' m' : '-') + ' (spacing ' + $('sp').value + ' cm, fov ' + $('fov').value + ')',
+    'shots seen: ' + shots + ', tracks: ' + tracks.length
+  ].join('\n');
 }
 
 $('go').addEventListener('click', () => start());
 $('cam').addEventListener('change', e => start(e.target.value));
-$('thr').addEventListener('input', e => { $('thrV').textContent = e.target.value; });
-$('exp').addEventListener('input', e => { $('expV').textContent = e.target.value; if (track) track.applyConstraints({advanced: [{exposureMode: 'manual', exposureTime: +e.target.value}]}).catch(() => {}); });
-$('expAuto').addEventListener('click', () => { if (track) track.applyConstraints({advanced: [{exposureMode: 'continuous'}]}).catch(() => {}); });
+$('cal').addEventListener('click', calibrate);
+$('thr').addEventListener('input', e => { $('thrV').textContent = e.target.value; save({thr: +e.target.value}); });
+$('exp').addEventListener('input', e => { setExposure(+e.target.value); save({exp: +e.target.value}); });
+$('sp').addEventListener('change', e => save({sp: +e.target.value}));
+$('fov').addEventListener('change', e => save({fov: +e.target.value}));
+{ const s = loadSaved(); if (s.sp) $('sp').value = s.sp; if (s.fov) $('fov').value = s.fov; }
 $('fs').addEventListener('click', () => { const s = $('stage'); (document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen()).catch(() => {}); });
 $('copy').addEventListener('click', async () => {
   const txt = report();
