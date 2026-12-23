@@ -135,7 +135,7 @@ const work = document.createElement('canvas'), wctx = work.getContext('2d', {wil
 const video = document.createElement('video'); video.playsInline = true; video.muted = true;
 
 // Gun 1 signature: all LEDs dark ~50 ms, 3 times a second. Shot: dark ~150 ms.
-const GUN = {rateMin: 2, rateMax: 4.6, pulseMax: 110, shotMin: 110, shotMax: 320};
+const GUN = {period: 333, tol: 45, pulseMax: 110, shotMin: 110, shotMax: 320, sync: 30};
 const KEY = 'nerf-cam-settings';
 
 let stream = null, track = null, running = false, W = 0, H = 0, w2 = 0, h2 = 0;
@@ -212,13 +212,23 @@ function detect() {
       if (y < h2 - 1 && mask[q + w2]) { mask[q + w2] = 0; stack[top++] = q + w2; }
     }
     if (n > 1500) continue;
-    let sx = 0, sy = 0, sw = 0;
+    // full-resolution pass inside the box, so close LEDs that touched at half resolution separate
     const X0 = Math.max(0, x0 * 2 - 2), X1 = Math.min(W - 1, x1 * 2 + 3), Y0 = Math.max(0, y0 * 2 - 2), Y1 = Math.min(H - 1, y1 * 2 + 3);
-    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
-      const i = (y * W + x) * 4; if (!hit(i)) continue;
-      const w = Math.max(d[i], d[i + 1], d[i + 2]); sx += x * w; sy += y * w; sw += w;
+    const bw = X1 - X0 + 1, bh = Y1 - Y0 + 1, lm = new Uint8Array(bw * bh), ls = new Int32Array(bw * bh);
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) lm[y * bw + x] = hit(((Y0 + y) * W + X0 + x) * 4) ? 1 : 0;
+    for (let k = 0; k < bw * bh; k++) {
+      if (!lm[k]) continue;
+      let tp = 0, m = 0, sx = 0, sy = 0, sw = 0; ls[tp++] = k; lm[k] = 0;
+      while (tp) {
+        const q = ls[--tp], x = q % bw, y = (q - x) / bw, i = ((Y0 + y) * W + X0 + x) * 4;
+        const w = Math.max(d[i], d[i + 1], d[i + 2]); m++; sx += (X0 + x) * w; sy += (Y0 + y) * w; sw += w;
+        if (x > 0 && lm[q - 1]) { lm[q - 1] = 0; ls[tp++] = q - 1; }
+        if (x < bw - 1 && lm[q + 1]) { lm[q + 1] = 0; ls[tp++] = q + 1; }
+        if (y > 0 && lm[q - bw]) { lm[q - bw] = 0; ls[tp++] = q - bw; }
+        if (y < bh - 1 && lm[q + bw]) { lm[q + bw] = 0; ls[tp++] = q + bw; }
+      }
+      if (m >= 2 && sw) out.push({x: sx / sw, y: sy / sw, a: m});
     }
-    if (sw) out.push({x: sx / sw, y: sy / sw, a: n * 4});
   }
   return out;
 }
@@ -236,18 +246,32 @@ function updateTracks(cands, now) {
       t.x = c.x; t.y = c.y; t.a = c.a; t.on = true; t.last = now;
       if (!wasOn && t.offAt) {
         const dur = now - t.offAt;
-        if (dur <= GUN.pulseMax) t.pulses.push(now);
+        if (dur <= GUN.pulseMax) t.pulses.push(t.offAt);
         else if (dur >= GUN.shotMin && dur <= GUN.shotMax) t.shotAt = now;
         t.offAt = 0;
       }
     } else if (wasOn) { t.on = false; t.offAt = now; }
     while (t.pulses.length && now - t.pulses[0] > 2000) t.pulses.shift();
-    const rate = t.pulses.length / Math.min(2, Math.max(0.5, (now - t.born) / 1000));
-    t.gun = now - t.born > 900 && rate >= GUN.rateMin && rate <= GUN.rateMax;
-    t.lamp = now - t.born > 1500 && t.pulses.length === 0;
+    // periodic = at least 4 recent pulses, every gap a whole number of periods (a missed pulse is allowed)
+    let good = 0;
+    for (let k = 1; k < t.pulses.length; k++) {
+      const gap = t.pulses[k] - t.pulses[k - 1], n = Math.round(gap / GUN.period);
+      if (n >= 1 && n <= 2 && Math.abs(gap - n * GUN.period) <= GUN.tol * n) good++; else good = 0;
+    }
+    t.periodic = good >= 3;
+    t.lamp = now - t.born > 1500 && !t.periodic;
   }
+  // the gun = the biggest group of periodic spots that go dark together (one controller drives all LEDs)
+  const per = tracks.filter(t => t.periodic && t.pulses.length);
+  let bestGroup = [];
+  for (const ref of per) {
+    const r = ref.pulses[ref.pulses.length - 1];
+    const grp = per.filter(t => t.pulses.some(x => Math.abs(x - r) <= GUN.sync));
+    if (grp.length > bestGroup.length) bestGroup = grp;
+  }
+  for (const t of tracks) t.gun = bestGroup.includes(t);
   tracks = tracks.filter(t => now - t.last < (t.gun ? 600 : 400));
-  cands.forEach((c, k) => { if (!used[k]) tracks.push({id: nextId++, x: c.x, y: c.y, a: c.a, on: true, last: now, born: now, offAt: 0, pulses: [], gun: false, lamp: false, shotAt: 0}); });
+  cands.forEach((c, k) => { if (!used[k]) tracks.push({id: nextId++, x: c.x, y: c.y, a: c.a, on: true, last: now, born: now, offAt: 0, pulses: [], gun: false, periodic: false, lamp: false, shotAt: 0}); });
 }
 
 function gunLeds() {
@@ -320,7 +344,7 @@ function loop() {
     $('r3').textContent = Math.round(r3 * 100) + '%'; $('b3').style.width = (r3 * 100) + '%';
     $('r1').textContent = Math.round(r1 * 100) + '%'; $('b1').style.width = (r1 * 100) + '%';
     $('fps').textContent = fps.toFixed(0) + ' · ' + procMs.toFixed(1) + 'ms';
-    $('big').textContent = calibrating ? 'מכייל…' : (g.length === 3 ? 'רובה 1 ✓' + (dist ? '  ' + dist.m.toFixed(2) + ' m' : '') : 'מחפש את הרובה… ' + g.length + '/3');
+    $('big').textContent = calibrating ? 'מכייל…' : (g.length === 3 ? 'רובה 1 ✓' + (dist ? '  ' + dist.m.toFixed(2) + ' m' : '') : (g.length ? 'רובה 1: ' + g.length + '/3 (הנוריות מתמזגות, להוריד חשיפה)' : 'מחפש את הרובה…'));
   }
   requestAnimationFrame(loop);
 }
