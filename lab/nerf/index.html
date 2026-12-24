@@ -476,6 +476,8 @@ function onPkt(v) {
   if (now - gun.rt >= 1000) { gun.rate = gun.rp * 1000 / (now - gun.rt); gun.rp = 0; gun.rt = now;
     $('btR').textContent = gun.rate.toFixed(0) + ' · ' + gun.lost; }
   $('btT').textContent = (trig ? 'לחוץ' : 'משוחרר') + ' · ' + shots;
+  const noSensor = !gun.a[0] && !gun.a[1] && !gun.a[2];
+  if (noSensor !== gun.noSensor) { gun.noSensor = noSensor; $('btS').textContent = noSensor ? 'מחובר, אבל החיישן בתוך הרובה לא עונה' : 'מחובר ✓'; }
 }
 
 function camPos() {
