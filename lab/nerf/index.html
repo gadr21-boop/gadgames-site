@@ -123,6 +123,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 <div class="stat"><span>הדק · יריות</span><span class="num" id="btT">–</span></div>
 <label><span><input type="checkbox" id="mir"> המצלמה מראה תמונת מראה (כמו סלפי)</span></label>
 <label><span><input type="checkbox" id="ldrOn" checked> פגיעה לפי חיישן האור (המסך מהבהב בכל ירייה)</span></label>
+<label><span><input type="checkbox" id="noCross" checked> בלי כוונת על המסך (מכוונים עם הקנה, בלי כיול)</span></label>
 <div class="two"><label>סף אור לפגיעה (mV)<input type="number" id="ldrThr" value="60" step="10" min="10"></label><div class="stat" style="align-self:end"><span>אור עכשיו</span><span class="num" id="ldrV">–</span></div></div>
 <label><span><input type="checkbox" id="camfix"> לתקן גם לפי המיקום במצלמה (ניסיוני)</span></label>
 <label><span><input type="checkbox" id="invX"> להפוך שמאל־ימין</span></label>
@@ -618,11 +619,11 @@ function onShot() {
 
 function flashDecide(F) {
   const t0 = F.t0, inW = (a, b) => ldrH.filter(p => p[0] >= t0 + a && p[0] <= t0 + b).map(p => p[1]);
-  const base = inW(60, 170), peakW = inW(170, 520);
+  const base = inW(20, 100), peakW = inW(100, 400);
   const b0 = base.length ? base.slice().sort((a, b) => a - b)[base.length >> 1] : (peakW[0] || 0);
   const peak = peakW.length ? Math.max(...peakW) : 0, rise = peak - b0, hit = rise >= +$('ldrThr').value;
   const T = F.T, s = F.s, now = performance.now();
-  aim.marks.push({x: s[1], y: s[2], hit, t: now}); if (aim.marks.length > 25) aim.marks.shift();
+  if (!pureLight()) { aim.marks.push({x: s[1], y: s[2], hit, t: now}); if (aim.marks.length > 25) aim.marks.shift(); }
   if (hit) {
     aim.hits++; aim.boom = {x: T.x, y: T.y, r: T.r, t: now};
     aim.ox = (aim.ox || 0) + 0.7 * (T.x - s[1]); aim.oy = (aim.oy || 0) + 0.7 * (T.y - s[2]);   // a sure hit: pull the crosshair onto the target
@@ -630,7 +631,7 @@ function flashDecide(F) {
   } else aim.miss++;
   aim.lastRise = rise;
   teleLine('flash ' + (hit ? 'HIT' : 'miss') + ' rise ' + rise + ' base ' + b0 + ' peak ' + peak + ' thr ' + $('ldrThr').value + ' imu ' + (F.imuHit ? 'hit' : 'miss') + ' err(' + F.dx.toFixed(3) + ',' + F.dy.toFixed(3) + ') tgt r' + T.r.toFixed(3) + ' ' + aim.hits + '/' + (aim.hits + aim.miss) +
-    ' trace ' + ldrH.filter(p => p[0] >= t0 - 50 && p[0] <= t0 + 560).map(p => Math.round(p[0] - t0) + ':' + p[1]).join(' '));
+    ' trace ' + ldrH.filter(p => p[0] >= t0 - 50 && p[0] <= t0 + 420).map(p => Math.round(p[0] - t0) + ':' + p[1]).join(' '));
 }
 function crosshair(q) {
   if (camOnly()) {   // lights only: crosshair follows the LED spot in the camera picture (the calibration maps it to the screen)
@@ -670,14 +671,15 @@ function aimLoop() {
     txt = 'כיול ' + (aim.idx + 1) + ' מתוך ' + CAL.length + ': דרוך, כוון עם הקנה למטרה הצהובה וירה';
     sub = aim.warn || 'אין כוונת על המסך בזמן הכיול: המחשב מניח שפגעת בדיוק במטרה, וככה לומד את המרחק ואת המקום שלך.';
   } else if (aim.step === 5) {
-    crosshair();
-    const [fx, fy] = toScreen(aim.X, aim.Y, w, h);
+    if (pureLight()) { aim.ready = true; aim.X = aim.Y = 0; }
+    else crosshair();
+    const [fx, fy] = pureLight() ? [0.5, 0.5] : toScreen(aim.X, aim.Y, w, h);
     const onScr = fx > 0 && fx < 1 && fy > 0 && fy < 1;
     if (!aim.ready) { if (onScr) { aim.inSince = aim.inSince || now; if (now - aim.inSince > 500) aim.ready = true; } else aim.inSince = 0; }
     if (aim.fl) {   // light-gun flash: black, then only the target's box in white; the barrel's light sensor decides
-      const F = aim.fl, e = now - F.t0, BL = 130, WH = 200, WAIT = 160;
+      const F = aim.fl, e = now - F.t0, BL = 70, WH = 150, WAIT = 160;
       x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
-      if (e >= BL && e < BL + WH) { const S = Math.max(F.T.r * h * 2.6, h * 0.16); x.fillStyle = '#fff'; x.fillRect(F.T.x * w - S / 2, F.T.y * h - S / 2, S, S); }
+      if (e >= BL && e < BL + WH) { const S = Math.max(F.T.r * h * 2, h * 0.12); x.fillStyle = '#fff'; x.fillRect(F.T.x * w - S / 2, F.T.y * h - S / 2, S, S); }
       if (e >= BL + WH + WAIT) { aim.fl = null; flashDecide(F); }
       $('aimTxt').textContent = ''; $('aimSub').textContent = '';
       requestAnimationFrame(aimLoop); return;
@@ -700,6 +702,7 @@ function aimLoop() {
     aim.hist.push([now, aim.sx, aim.sy]); while (aim.hist.length && now - aim.hist[0][0] > 400) aim.hist.shift();   // hits use exactly what is drawn
     const rx = aim.sx * w, ry = aim.sy * h, m = 40 * k;
     const cx = Math.max(m, Math.min(w - m, rx)), cy = Math.max(m, Math.min(h - m, ry)), fl = now - aim.flash < 150;
+    if (pureLight()) { $('aimTxt').textContent = txt; $('aimSub').textContent = 'מכוונים עם הקנה ויורים. יציאה: Esc'; requestAnimationFrame(aimLoop); return; }
     if (cx !== rx || cy !== ry) {
       const ang = Math.atan2(ry - cy, rx - cx); x.fillStyle = '#ffb020'; x.beginPath();
       x.moveTo(cx + Math.cos(ang) * 30 * k, cy + Math.sin(ang) * 30 * k);
@@ -721,7 +724,8 @@ function aimLoop() {
 const camOnly = () => $('camOnly').checked;
 const fitKey = () => camOnly() ? 'fitCam' : 'fit';
 function syncMode() { aim.fit = loadSaved()[fitKey()] || null; $('aimCam').disabled = !(running && camOnly()); }
-function startAim() { syncMode(); aim.stepAt = performance.now(); aim.step = 1; aim.warn = ''; $('aim').classList.add('on'); try { document.documentElement.requestFullscreen(); } catch (e) {} requestAnimationFrame(aimLoop); }
+const pureLight = () => $('ldrOn').checked && $('noCross').checked && !camOnly();
+function startAim() { syncMode(); if (pureLight()) { $('aim').classList.add('on'); try { document.documentElement.requestFullscreen(); } catch (e) {} startPlay(); aim.ready = true; requestAnimationFrame(aimLoop); return; } aim.stepAt = performance.now(); aim.step = 1; aim.warn = ''; $('aim').classList.add('on'); try { document.documentElement.requestFullscreen(); } catch (e) {} requestAnimationFrame(aimLoop); }
 function stopAim() { $('aim').classList.remove('on'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') stopAim(); });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && aimOn()) stopAim(); });
@@ -763,7 +767,8 @@ $('aimGo').addEventListener('click', startAim);
 $('aimCam').addEventListener('click', () => { aim.full = false; startAim(); });
 $('camOnly').addEventListener('change', () => { save({camOnly: camOnly()}); syncMode(); });
 if (loadSaved().camOnly) $('camOnly').checked = true;
-{ const sv = loadSaved(); if (sv.ldrThr) $('ldrThr').value = sv.ldrThr; if (sv.ldrOn === false) $('ldrOn').checked = false; }
+{ const sv = loadSaved(); if (sv.ldrThr) $('ldrThr').value = sv.ldrThr; if (sv.ldrOn === false) $('ldrOn').checked = false; if (sv.noCross === false) $('noCross').checked = false; }
+$('noCross').addEventListener('change', e => save({noCross: e.target.checked}));
 $('ldrThr').addEventListener('change', e => save({ldrThr: +e.target.value}));
 $('ldrOn').addEventListener('change', e => save({ldrOn: e.target.checked}));
 syncMode();
