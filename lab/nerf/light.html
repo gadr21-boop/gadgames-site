@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>רובה אור</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--panel:#131a24;--line:#263244;--ink:#e8edf3;--muted:#9aa6b8;--red:#ff4040;--ok:#3ddc84}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:28px 20px;display:grid;gap:16px}
+h1{margin:0;font-size:30px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
+button{font:inherit;font-weight:700;min-height:52px;border-radius:10px;border:1px solid var(--line);background:#1b2433;color:var(--ink);cursor:pointer}
+button.go{background:var(--red);border-color:var(--red);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.stat{display:flex;justify-content:space-between}.stat span:first-child{color:var(--muted)}
+.num{font-variant-numeric:tabular-nums;direction:ltr}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--muted)}
+input[type=number]{width:90px;font:inherit;background:#0b0f14;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
+.meter{height:10px;background:#0b0f14;border-radius:5px;overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--ok)}
+#game{position:fixed;inset:0;background:#05070a;display:none}
+#game.on{display:block}
+#game canvas{position:absolute;inset:0;width:100%;height:100%}
+#score{position:absolute;top:16px;left:50%;transform:translateX(-50%);font:800 clamp(22px,3vw,36px) system-ui;color:#fff}
+#hint{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);color:var(--muted);font-size:15px}
+</style>
+</head>
+<body>
+<main>
+<h1>רובה אור</h1>
+<div class="box">
+<button class="go" id="bt">1. חבר רובה</button>
+<div class="stat"><span>רובה</span><span id="st">לא מחובר</span></div>
+<div class="stat"><span>אור בקנה</span><span class="num" id="lv">–</span></div>
+<div class="meter"><i id="lm"></i></div>
+</div>
+<div class="box">
+<button class="go" id="play" disabled>2. שחק</button>
+<label>ירייה בלחיצה על ההדק, בלי לדרוך <input type="checkbox" id="trig" checked></label>
+<label>סף אור לפגיעה (mV) <input type="number" id="thr" value="50" step="10" min="10"></label>
+</div>
+</main>
+<div id="game"><canvas id="c"></canvas><div id="score"></div><div id="hint">מכוונים עם הקנה ויורים · יציאה: Esc</div></div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SVC = 'a3c87500-8ed3-4bdf-8a39-a01bebede295', CHR = 'a3c87501-8ed3-4bdf-8a39-a01bebede295', TEL = 'a3c87502-8ed3-4bdf-8a39-a01bebede295';
+const KEY = 'nerf-light';
+const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } })();
+const save = o => { Object.assign(saved, o); try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} };
+if (saved.thr) $('thr').value = saved.thr;
+if (saved.trig === false) $('trig').checked = false;
+$('thr').onchange = e => save({thr: +e.target.value});
+$('trig').onchange = e => save({trig: e.target.checked});
+
+// ---------- gun over Bluetooth ----------
+const gun = {on: false, trig: false, shots: null, ldr: null};
+const ldrH = [];            // [time, mV] for the last 3 s
+let dev = null, telCh = null;
+async function connect() {
+  if (!navigator.bluetooth) { $('st').textContent = 'צריך Chrome או Edge'; return; }
+  try {
+    const d = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'Nerf'}], optionalServices: [SVC]});
+    if (d !== dev) d.addEventListener('gattserverdisconnected', lost);
+    dev = d; await link();
+  } catch (e) { $('st').textContent = 'נכשל: ' + e.message; }
+}
+async function link() {
+  $('st').textContent = 'מתחבר…';
+  const svc = await (await dev.gatt.connect()).getPrimaryService(SVC);
+  const ch = await svc.getCharacteristic(CHR);
+  ch.addEventListener('characteristicvaluechanged', e => packet(e.target.value));
+  await ch.startNotifications();
+  try { telCh = await svc.getCharacteristic(TEL); } catch (e) { telCh = null; }
+  gun.on = true; gun.shots = null; $('st').textContent = 'מחובר ✓'; $('play').disabled = false;
+}
+function lost() {
+  gun.on = false; $('st').textContent = 'התנתק, מתחבר מחדש…'; $('play').disabled = true;
+  const retry = async () => { if (gun.on || !dev) return; try { await link(); } catch (e) { setTimeout(retry, 2000); } };
+  setTimeout(retry, 1000);
+}
+let pk = 0;
+function packet(v) {
+  const t = performance.now(), f = v.getUint8(16), trig = !!(f & 1), shots = f >> 1;
+  if (v.byteLength >= 19) { gun.ldr = v.getUint16(17, true); ldrH.push([t, gun.ldr]); while (ldrH.length && t - ldrH[0][0] > 3000) ldrH.shift(); }
+  if (trig && !gun.trig && $('trig').checked) shot();
+  gun.trig = trig;
+  if (gun.shots === null) gun.shots = shots; else if (shots !== gun.shots) { gun.shots = shots; if (!$('trig').checked) shot(); }
+  if ((++pk & 7) === 0 && gun.ldr != null) { $('lv').textContent = gun.ldr + ' mV'; $('lm').style.width = Math.min(100, gun.ldr / 30) + '%'; }
+}
+
+// test data for Claude: written to the gun over Bluetooth, the gun saves it
+const telQ = []; let telBusy = false;
+async function tele(text) {
+  if (!telCh || !gun.on) return;
+  if (telQ.length < 40) telQ.push(new Date().toLocaleTimeString() + ' ' + text + '\n');
+  if (telBusy) return; telBusy = true;
+  try { while (telQ.length) { const b = new TextEncoder().encode(telQ.shift()); for (let i = 0; i < b.length; i += 20) await telCh.writeValueWithResponse(b.slice(i, i + 20)); } }
+  catch (e) { telQ.length = 0; }
+  telBusy = false;
+}
+
+// ---------- game: one target; every shot flashes black, then the target's box in white ----------
+const g = {on: false, tgt: null, hits: 0, miss: 0, fl: null, boom: null, last: null};
+function newTarget() {
+  const r = Math.max(0.06, 0.1 - g.hits * 0.003), old = g.tgt; let x, y, n = 0;
+  do { x = 0.15 + Math.random() * 0.7; y = 0.2 + Math.random() * 0.6; n++; } while (old && Math.hypot(x - old.x, y - old.y) < 0.25 && n < 20);
+  g.tgt = {x, y, r};
+}
+function shot() {
+  if (!g.on || g.fl) return;
+  g.fl = {t0: performance.now(), T: g.tgt};
+}
+function decide(F) {
+  const t0 = F.t0, w = (a, b) => ldrH.filter(p => p[0] >= t0 + a && p[0] <= t0 + b).map(p => p[1]);
+  const preW = w(-90, 5), darkW = w(30, 260), peakW = w(160, 680);
+  const pre = preW.length ? Math.max(...preW) : 0, dark = darkW.length ? Math.min(...darkW) : 0, peak = peakW.length ? Math.max(...peakW) : 0;
+  const rise = Math.max(peak - dark, pre - dark), hit = rise >= +$('thr').value;
+  if (hit) { g.hits++; g.boom = {x: F.T.x, y: F.T.y, r: F.T.r, t: performance.now()}; newTarget(); } else g.miss++;
+  g.last = rise;
+  tele('flash ' + (hit ? 'HIT' : 'miss') + ' rise ' + rise + ' pre ' + pre + ' dark ' + dark + ' peak ' + peak + ' thr ' + $('thr').value + ' r' + F.T.r.toFixed(3) + ' ' + g.hits + '/' + (g.hits + g.miss) +
+    ' trace ' + ldrH.filter(p => p[0] >= t0 - 90 && p[0] <= t0 + 700).map(p => Math.round(p[0] - t0) + ':' + p[1]).join(' '));
+}
+function frame() {
+  if (!g.on) return;
+  const c = $('c'), x = c.getContext('2d'), k = devicePixelRatio;
+  if (c.width !== c.clientWidth * k) { c.width = c.clientWidth * k; c.height = c.clientHeight * k; }
+  const W = c.width, H = c.height, now = performance.now();
+  x.fillStyle = '#05070a'; x.fillRect(0, 0, W, H);
+  if (g.fl) {
+    const e = now - g.fl.t0, BL = 150, WH = 300, WAIT = 220, T = g.fl.T;
+    x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+    if (e >= BL && e < BL + WH) { const S = Math.max(T.r * H * 2, H * 0.12); x.fillStyle = '#fff'; x.fillRect(T.x * W - S / 2, T.y * H - S / 2, S, S); }
+    if (e >= BL + WH + WAIT) { const F = g.fl; g.fl = null; decide(F); }
+    $('score').textContent = ''; $('hint').style.visibility = 'hidden';
+    requestAnimationFrame(frame); return;
+  }
+  $('hint').style.visibility = 'visible';
+  const T = g.tgt, tx = T.x * W, ty = T.y * H, tr = T.r * H;
+  x.fillStyle = '#ff4040'; x.beginPath(); x.arc(tx, ty, tr, 0, 7); x.fill();
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(tx, ty, tr * 0.66, 0, 7); x.fill();
+  x.fillStyle = '#ff4040'; x.beginPath(); x.arc(tx, ty, tr * 0.33, 0, 7); x.fill();
+  if (g.boom && now - g.boom.t < 500) { const a = (now - g.boom.t) / 500; x.globalAlpha = 1 - a; x.strokeStyle = '#ffb020'; x.lineWidth = 8 * k; x.beginPath(); x.arc(g.boom.x * W, g.boom.y * H, g.boom.r * H * (1 + a * 2), 0, 7); x.stroke(); x.globalAlpha = 1; }
+  $('score').textContent = 'פגיעות ' + g.hits + '  ·  החטאות ' + g.miss + (g.last != null ? '  ·  אור +' + g.last : '');
+  requestAnimationFrame(frame);
+}
+function play() {
+  g.on = true; g.hits = 0; g.miss = 0; g.fl = null; g.last = null; newTarget();
+  $('game').classList.add('on'); document.documentElement.requestFullscreen().catch(() => {});
+  tele('play start, trigger mode ' + $('trig').checked + ', thr ' + $('thr').value);
+  requestAnimationFrame(frame);
+}
+function stop() { g.on = false; $('game').classList.remove('on'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && g.on) stop(); });
+$('bt').onclick = connect;
+$('play').onclick = play;
+}
+</script>
+</body>
+</html>
