@@ -446,20 +446,33 @@ const V = {
 const qmul = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
 const qconj = q => [q[0], -q[1], -q[2], -q[3]];
 const qrot = (q, v) => qmul(qmul(q, [0, v[0], v[1], v[2]]), qconj(q)).slice(1);
+let gunDev = null;
 async function connectGun() {
   if (!navigator.bluetooth) { $('btS').textContent = 'הדפדפן לא תומך. צריך Chrome או Edge.'; return; }
   try {
     const dev = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'Nerf'}], optionalServices: [SVC]});
-    dev.addEventListener('gattserverdisconnected', () => { gun.on = false; $('btS').textContent = 'התנתק'; $('aimGo').disabled = true; });
-    $('btS').textContent = 'מתחבר…';
-    const srv = await dev.gatt.connect();
-    const ch = await (await srv.getPrimaryService(SVC)).getCharacteristic(CHR);
-    ch.addEventListener('characteristicvaluechanged', e => onPkt(e.target.value));
-    await ch.startNotifications();
-    try { telCh = await (await srv.getPrimaryService(SVC)).getCharacteristic(TEL); } catch (e) { telCh = null; }
-    gun.on = true; $('btS').textContent = 'מחובר ✓'; $('aimGo').disabled = false;
-    tele('gun connected');
+    if (dev !== gunDev) dev.addEventListener('gattserverdisconnected', onGunLost);
+    gunDev = dev;
+    await linkGun();
   } catch (e) { $('btS').textContent = 'נכשל: ' + e.message; }
+}
+async function linkGun() {
+  $('btS').textContent = 'מתחבר…';
+  const srv = await gunDev.gatt.connect();
+  const svc = await srv.getPrimaryService(SVC);
+  const ch = await svc.getCharacteristic(CHR);
+  ch.addEventListener('characteristicvaluechanged', e => onPkt(e.target.value));
+  await ch.startNotifications();
+  try { telCh = await svc.getCharacteristic(TEL); } catch (e) { telCh = null; }
+  gun.on = true; gun.seq = -1; gun.shots = null; $('btS').textContent = 'מחובר ✓'; $('aimGo').disabled = false;
+  tele('gun connected');
+}
+// the gun dropped (out of range, or it restarted): its orientation starts over, so aim must be centred again
+function onGunLost() {
+  gun.on = false; $('btS').textContent = 'התנתק, מתחבר מחדש…'; $('aimGo').disabled = true;
+  if (aimOn() && aim.step >= 3) { aim.step = 1; aim.stepAt = performance.now(); aim.lostMsg = true; }
+  const retry = async () => { if (gun.on || !gunDev) return; try { await linkGun(); } catch (e) { setTimeout(retry, 2000); } };
+  setTimeout(retry, 1000);
 }
 function onPkt(v) {
   const seq = v.getUint16(0, true);
@@ -651,6 +664,9 @@ function aimLoop() {
     x.moveTo(cx, cy - 22 * k); x.lineTo(cx, cy - 6 * k); x.moveTo(cx, cy + 6 * k); x.lineTo(cx, cy + 22 * k); x.stroke();
     ring(cx, cy, 14 * k, x.strokeStyle);
   }
+  if (!gun.on) { txt = 'הרובה התנתק. מתחבר מחדש…'; sub = 'אחרי החיבור: יורים שוב בעיגול שבמרכז.'; }
+  else if (aim.step === 1 && aim.lostMsg) sub = 'הרובה התחבר מחדש: יורים בעיגול שבמרכז כדי להמשיך.';
+  if (aim.step !== 1) aim.lostMsg = false;
   $('aimTxt').textContent = txt; $('aimSub').textContent = sub + (running && !camPos() ? '  (המצלמה לא רואה את הרובה)' : '');
   requestAnimationFrame(aimLoop);
 }
