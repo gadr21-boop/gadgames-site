@@ -119,10 +119,6 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 <div class="stat" style="margin-top:8px"><span>מצב</span><span id="btS">לא מחובר</span></div>
 <div class="stat"><span>חבילות בשנייה · אבדו</span><span class="num" id="btR">–</span></div>
 <div class="stat"><span>הדק · יריות</span><span class="num" id="btT">–</span></div>
-<div class="two" style="margin-top:8px">
-<label>רוחב המסך (ס״מ)<input type="number" id="scr" value="34" step="1" min="10"></label>
-<label>מרחק מהמסך (ס״מ)<input type="number" id="dd" value="300" step="10" min="30"></label>
-</div>
 <label><span><input type="checkbox" id="mir"> המצלמה מראה תמונת מראה (כמו סלפי)</span></label>
 <label><span><input type="checkbox" id="invX"> להפוך שמאל־ימין</span></label>
 <label><span><input type="checkbox" id="invY"> להפוך למעלה־למטה</span></label>
@@ -483,7 +479,8 @@ function camPos() {
   if (!g.length) return null;
   return {x: g.reduce((s, t) => s + t.x, 0) / g.length, y: g.reduce((s, t) => s + t.y, 0) / g.length};
 }
-function distCm() { const d = distance(gunLeds()); return d && d.m > 0.2 && d.m < 8 ? d.m * 100 : +$('dd').value; }
+function distCm() { const d = distance(gunLeds()); return d && d.m > 0.2 && d.m < 8 ? d.m * 100 : NOM_D; }
+const NOM_D = 300, NOM_S = 100;   // nominal only: the 5-target calibration learns the real scale
 const aim = {step: 0, q0: null, a0: null, b: null, up0: null, fwd0: null, right0: null, el0: 0, p0: null, idx: 0, X: 0, Y: 0, flash: 0,
   cal: [], fit: loadSaved().fit || null, hist: [], tgt: null, marks: [], hits: 0, miss: 0, clickAt: 0, shotAt: 0, boom: null, full: false};
 // calibration targets (fraction of the screen): centre, then the four corners
@@ -516,7 +513,7 @@ function onTrigger() {
       const f = fitCal(aim.cal);
       if (f.fit) { aim.fit = f.fit; save({fit: f.fit}); }
       aim.calErr = f.err; aim.full = false;
-      teleLine('cal done err ' + f.err.toFixed(3) + ' fit ' + JSON.stringify(f.fit && f.fit.map(r => r.map(v => +v.toFixed(5)))) + ' pts ' + aim.cal.map(p => '(' + p.X.toFixed(1) + ',' + p.Y.toFixed(1) + ')').join('') + ' D ' + $('dd').value + ' scr ' + $('scr').value);
+      teleLine('cal done err ' + f.err.toFixed(3) + ' fit ' + JSON.stringify(f.fit && f.fit.map(r => r.map(v => +v.toFixed(5)))) + ' pts ' + aim.cal.map(p => '(' + p.X.toFixed(1) + ',' + p.Y.toFixed(1) + ')').join('') + ' D ' + NOM_D + ' scr ' + NOM_S);
       startPlay();
     }
   }
@@ -539,7 +536,7 @@ function fitCal(pts) {
 }
 function toScreen(X, Y, w, h) {
   if (aim.fit) { const [a, b] = aim.fit; return [a[0] * X + a[1] * Y + a[2], b[0] * X + b[1] * Y + b[2]]; }
-  const s = +$('scr').value; return [0.5 + X / s, 0.5 + Y / s * w / h];
+  const s = NOM_S; return [0.5 + X / s, 0.5 + Y / s * w / h];
 }
 
 function finishCenter(b) {
@@ -577,7 +574,7 @@ function crosshair() {
   const d = qrot(qmul(qconj(aim.q0), gun.q), aim.b);
   const yaw = Math.atan2(V.dot(d, aim.right0), V.dot(d, aim.fwd0));
   const pitch = Math.asin(Math.max(-1, Math.min(1, V.dot(d, aim.up0)))) - aim.el0;
-  const D = +$('dd').value;
+  const D = NOM_D;
   let X = D * Math.tan(Math.max(-1.3, Math.min(1.3, yaw))), Y = -D * Math.tan(Math.max(-1.3, Math.min(1.3, pitch)));
   const p = camPos();
   if (p && aim.p0) { const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2); X += ($('mir').checked ? 1 : -1) * (p.x - aim.p0.x) * D / f; Y += (p.y - aim.p0.y) * D / f; }
@@ -669,7 +666,7 @@ function tele(extra) {
     'cam ' + W + 'x' + H + ' fps ' + fps.toFixed(0) + ' thr ' + $('thr').value + ' exp ' + ($('expBox').hidden ? 'n/a' : Math.round($('exp').value)) + ' gun3=' + Math.round(hist.filter(x => x.g === 3).length / h * 100) + '% rej=' + (hist.reduce((a, x) => a + x.rej, 0) / h).toFixed(1) + ' dist=' + (d ? d.m.toFixed(2) : '-') + ' leds=' + g.map(t => (t.name || '?') + '(' + t.x.toFixed(0) + ',' + t.y.toFixed(0) + ')').join(''),
     'ble ' + (gun.on ? 'on' : 'off') + ' rate ' + gun.rate.toFixed(0) + ' lost ' + gun.lost + ' q=' + gun.q.map(v => v.toFixed(3)) + ' a=' + gun.a.map(v => v.toFixed(2)) + ' trig ' + gun.trig + ' shots ' + gun.shots,
     'spots: ' + [...tracks].sort((a, b) => b.pulses.length - a.pulses.length).slice(0, 5).map(t => '(' + t.x.toFixed(0) + ',' + t.y.toFixed(0) + ' a' + t.a + ' n' + t.pulses.length + (t.periodic ? ' P' : '') + (t.gun ? ' G' : '') + ' gaps ' + t.pulses.slice(1).map((x, i) => Math.round(x - t.pulses[i])).join('/') + ')').join(' '),
-    'mirror ' + $('mir').checked + ' aim step ' + aim.step + ' X ' + aim.X.toFixed(1) + ' Y ' + aim.Y.toFixed(1) + ' yaw ' + ((aim.yaw || 0) * 57.3).toFixed(1) + ' pitch ' + ((aim.pitch || 0) * 57.3).toFixed(1) + ' inv ' + $('invX').checked + '/' + $('invY').checked + ' scr ' + $('scr').value
+    'mirror ' + $('mir').checked + ' aim step ' + aim.step + ' X ' + aim.X.toFixed(1) + ' Y ' + aim.Y.toFixed(1) + ' yaw ' + ((aim.yaw || 0) * 57.3).toFixed(1) + ' pitch ' + ((aim.pitch || 0) * 57.3).toFixed(1) + ' inv ' + $('invX').checked + '/' + $('invY').checked + ' scr ' + NOM_S
   ].join('\n');
   sendViaGun('=== ' + body + '\n');
 }
@@ -689,10 +686,8 @@ $('thr').addEventListener('input', e => { $('thrV').textContent = e.target.value
 $('exp').addEventListener('input', e => { setExposure(+e.target.value); save({exp: +e.target.value}); });
 $('sp').addEventListener('change', e => save({sp: +e.target.value}));
 $('fov').addEventListener('change', e => save({fov: +e.target.value}));
-{ const s = loadSaved(); if (s.sp) $('sp').value = s.sp; if (s.fov) $('fov').value = s.fov; if (s.mir) $('mir').checked = true; if (s.scr) $('scr').value = s.scr; if (s.dd) $('dd').value = s.dd; }
+{ const s = loadSaved(); if (s.sp) $('sp').value = s.sp; if (s.fov) $('fov').value = s.fov; if (s.mir) $('mir').checked = true; }
 $('mir').addEventListener('change', e => save({mir: e.target.checked}));
-$('scr').addEventListener('change', e => save({scr: +e.target.value}));
-$('dd').addEventListener('change', e => { save({dd: +e.target.value}); aim.fit = null; save({fit: null}); $('fitS').textContent = 'המרחק השתנה: צריך כיול מטרות מחדש.'; });
 $('fs').addEventListener('click', () => { const s = $('stage'); (document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen()).catch(() => {}); });
 $('copy').addEventListener('click', async () => {
   const txt = report();
