@@ -120,6 +120,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 <div class="stat"><span>חבילות בשנייה · אבדו</span><span class="num" id="btR">–</span></div>
 <div class="stat"><span>הדק · יריות</span><span class="num" id="btT">–</span></div>
 <label><span><input type="checkbox" id="mir"> המצלמה מראה תמונת מראה (כמו סלפי)</span></label>
+<label><span><input type="checkbox" id="camfix"> לתקן גם לפי המיקום במצלמה (ניסיוני)</span></label>
 <label><span><input type="checkbox" id="invX"> להפוך שמאל־ימין</span></label>
 <label><span><input type="checkbox" id="invY"> להפוך למעלה־למטה</span></label>
 <label><span><input type="checkbox" id="tele" checked> לשלוח נתונים ל־Claude כל 15 שניות</span></label>
@@ -432,6 +433,8 @@ function report() {
 const SVC = 'a3c87500-8ed3-4bdf-8a39-a01bebede295', CHR = 'a3c87501-8ed3-4bdf-8a39-a01bebede295';
 const TEL = 'a3c87502-8ed3-4bdf-8a39-a01bebede295';
 let telCh = null, telBusy = false;
+const gunH = [];
+function gunAt(t) { for (let i = gunH.length - 1; i >= 0; i--) if (gunH[i][0] <= t) return {q: gunH[i][1], a: gunH[i][2]}; return {q: gun.q, a: gun.a}; }
 const gun = {q: [1, 0, 0, 0], a: [0, 0, 1], trig: false, shots: null, seq: -1, pkts: 0, lost: 0, rate: 0, on: false, rt: performance.now(), rp: 0};
 const V = {
   dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
@@ -464,6 +467,7 @@ function onPkt(v) {
   gun.seq = seq; gun.pkts++; gun.rp++;
   gun.q = [1, 2, 3, 4].map(i => v.getInt16(i * 2, true) / 32767);
   gun.a = [5, 6, 7].map(i => v.getInt16(i * 2, true) / 2048);
+  { const t = performance.now(); gunH.push([t, gun.q, gun.a]); while (gunH.length && t - gunH[0][0] > 500) gunH.shift(); }
   const f = v.getUint8(16), trig = !!(f & 1), shots = f >> 1;
   if (trig && !gun.trig) onTrigger();
   gun.trig = trig;
@@ -491,12 +495,8 @@ function onTrigger() {
   if (!aimOn()) return;
   const now = performance.now();
   if (aim.step === 5) { aim.clickAt = now; return; }
-  if (now - (aim.stepAt || 0) < 500) return;
-  if (aim.step === 1) {
-    aim.q0 = gun.q.slice(); aim.a0 = gun.a.slice(); aim.p0 = camPos();
-    const saved = loadSaved().barrel;
-    if (saved && !aim.redo) finishCenter(saved); else { aim.step = 2; aim.stepAt = now; }
-  } else if (aim.step === 2) {
+  if (now - (aim.stepAt || 0) < 800) return;
+  if (aim.step === 2) {
     const a1 = gun.a.slice();
     if (Math.acos(Math.min(1, V.dot(V.norm(aim.a0), V.norm(a1)))) < 0.6) { aim.warn = 'צריך להרים את הקנה יותר: ממש לכיוון התקרה. נסה שוב.'; return; }
     const lr = V.norm(V.cross(aim.a0, a1));
@@ -505,9 +505,15 @@ function onTrigger() {
     save({barrel: b}); aim.redo = false;
     tele('barrel learned: b=' + b.map(x => x.toFixed(2)) + ' a0=' + aim.a0.map(x => x.toFixed(2)) + ' a1=' + a1.map(x => x.toFixed(2)));
     aim.full = true; finishCenter(b);
-  } else if (aim.step === 3) {
-    crosshair();
-    if (Math.abs(aim.yaw) > 0.7 || Math.abs(aim.pitch) > 0.6) { aim.warn = 'הרובה לא מכוון למסך. כוון למטרה הצהובה ולחץ שוב.'; return; }
+  }
+}
+function calPoint(now, q) {
+  {
+    crosshair(q);
+    if (Math.abs(aim.yaw) > 0.7 || Math.abs(aim.pitch) > 0.6) { aim.warn = 'הרובה לא היה מכוון למסך. דרוך, כוון למטרה הצהובה וירה שוב.'; return; }
+    const prev = aim.cal[aim.cal.length - 1];
+    if (prev && Math.hypot(aim.X - prev.X, aim.Y - prev.Y) < 8) { aim.warn = 'הרובה עוד מכוון למטרה הקודמת. כוון למטרה הצהובה וירה שוב.'; return; }
+    teleLine('cal pt ' + aim.idx + ' (' + aim.X.toFixed(1) + ',' + aim.Y.toFixed(1) + ')');
     aim.cal.push({X: aim.X, Y: aim.Y, t: CAL[aim.idx]}); aim.idx++; aim.flash = now; aim.warn = ''; aim.stepAt = now;
     if (aim.idx >= CAL.length) {
       const f = fitCal(aim.cal);
@@ -560,7 +566,17 @@ function newTarget() {
 }
 function onShot() {
   const now = performance.now(); aim.shotAt = now;
-  if (!aimOn() || aim.step !== 5 || !aim.ready || !aim.hist.length) return;
+  if (!aimOn()) return;
+  const g = gunAt(now - 60);   // orientation from just before the boom shook the gun
+  if (aim.step === 1) {
+    if (now - aim.stepAt < 500) return;
+    aim.q0 = g.q.slice(); aim.a0 = g.a.slice(); aim.p0 = camPos();
+    const saved = loadSaved().barrel;
+    if (saved && !aim.redo) finishCenter(saved); else { aim.step = 2; aim.stepAt = now; }
+    return;
+  }
+  if (aim.step === 3) { if (now - aim.stepAt >= 500) calPoint(now, g.q); return; }
+  if (aim.step !== 5 || !aim.ready || !aim.hist.length) return;
   let s = aim.hist[0];
   for (let i = aim.hist.length - 1; i >= 0; i--) if (aim.hist[i][0] <= now - 50) { s = aim.hist[i]; break; }   // aim from just before the boom
   const c = $('aimC'), w = c.width, h = c.height, T = aim.tgt;
@@ -570,14 +586,14 @@ function onShot() {
   teleLine('shot ' + (hit ? 'HIT' : 'miss') + ' tgt(' + T.x.toFixed(3) + ',' + T.y.toFixed(3) + ' r' + T.r.toFixed(3) + ') aim(' + s[1].toFixed(3) + ',' + s[2].toFixed(3) + ') err(' + dx.toFixed(3) + ',' + dy.toFixed(3) + ') ' + aim.hits + '/' + (aim.hits + aim.miss) + ' cam ' + (camPos() ? 'y' : 'n'));
 }
 
-function crosshair() {
-  const d = qrot(qmul(qconj(aim.q0), gun.q), aim.b);
+function crosshair(q) {
+  const d = qrot(qmul(qconj(aim.q0), q || gun.q), aim.b);
   const yaw = Math.atan2(V.dot(d, aim.right0), V.dot(d, aim.fwd0));
   const pitch = Math.asin(Math.max(-1, Math.min(1, V.dot(d, aim.up0)))) - aim.el0;
   const D = NOM_D;
   let X = D * Math.tan(Math.max(-1.3, Math.min(1.3, yaw))), Y = -D * Math.tan(Math.max(-1.3, Math.min(1.3, pitch)));
   const p = camPos();
-  if (p && aim.p0) { const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2); X += ($('mir').checked ? 1 : -1) * (p.x - aim.p0.x) * D / f; Y += (p.y - aim.p0.y) * D / f; }
+  if (p && aim.p0 && $('camfix').checked) { const f = (W / 2) / Math.tan((+$('fov').value * Math.PI / 180) / 2); X += ($('mir').checked ? 1 : -1) * (p.x - aim.p0.x) * D / f; Y += (p.y - aim.p0.y) * D / f; }
   if ($('invX').checked) X = -X;
   if ($('invY').checked) Y = -Y;
   aim.X = X; aim.Y = Y; aim.yaw = yaw; aim.pitch = pitch;
@@ -593,7 +609,7 @@ function aimLoop() {
   let txt = '', sub = 'יציאה: Esc';
   if (aim.step === 1) {
     ring(w / 2, h / 2, h * 0.05, '#ff4040', 4); ring(w / 2, h / 2, 5 * k, '#ff4040');
-    txt = 'כוון לעיגול האדום במרכז וירה';
+    txt = 'דרוך, כוון לעיגול האדום במרכז וירה';
     sub = aim.fit && !aim.full ? 'הרובה כבר מכויל: לחיצה אחת ומתחילים לירות.' : 'אחר כך יש עוד 5 מטרות כיול.';
   } else if (aim.step === 2) {
     txt = 'פעם אחת בלבד: כוון את הקנה ישר לתקרה, ולחץ שוב על ההדק';
@@ -619,7 +635,8 @@ function aimLoop() {
     txt = aim.ready ? 'פגיעות ' + aim.hits + '  ·  החטאות ' + aim.miss : 'הורד את הרובה וכוון אל המסך';
     sub = 'כל בום = ירייה. כיול מחדש: הכפתור "כיול מטרות מחדש". יציאה: Esc';
     if (aim.clickAt > aim.shotAt && now - aim.clickAt > 250 && now - aim.clickAt < 1200) sub = 'קליק: הרובה לא היה דרוך';
-    const rx = fx * w, ry = fy * h, m = 40 * k;
+    aim.sx = aim.sx == null || !aim.ready ? fx : aim.sx + 0.5 * (fx - aim.sx); aim.sy = aim.sy == null || !aim.ready ? fy : aim.sy + 0.5 * (fy - aim.sy);
+    const rx = aim.sx * w, ry = aim.sy * h, m = 40 * k;
     const cx = Math.max(m, Math.min(w - m, rx)), cy = Math.max(m, Math.min(h - m, ry)), fl = now - aim.flash < 150;
     if (cx !== rx || cy !== ry) {
       const ang = Math.atan2(ry - cy, rx - cx); x.fillStyle = '#ffb020'; x.beginPath();
