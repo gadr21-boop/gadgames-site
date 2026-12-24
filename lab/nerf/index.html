@@ -482,7 +482,7 @@ function onPkt(v) {
   gun.a = [5, 6, 7].map(i => v.getInt16(i * 2, true) / 2048);
   { const t = performance.now(); gunH.push([t, gun.q, gun.a]); while (gunH.length && t - gunH[0][0] > 500) gunH.shift(); }
   const f = v.getUint8(16), trig = !!(f & 1), shots = f >> 1;
-  if (trig && !gun.trig) onTrigger();
+  if (trig && !gun.trig) { gun.trigAt = performance.now(); onTrigger(); }
   gun.trig = trig;
   if (gun.shots === null) gun.shots = shots; else if (shots !== gun.shots) { gun.shots = shots; aim.flash = performance.now(); onShot(); }
   const now = performance.now();
@@ -556,7 +556,7 @@ function fitCal(pts) {
   return {fit: [ax, ay], err: e};
 }
 function toScreen(X, Y, w, h) {
-  if (aim.fit) { const [a, b] = aim.fit; return [a[0] * X + a[1] * Y + a[2], b[0] * X + b[1] * Y + b[2]]; }
+  if (aim.fit) { const [a, b] = aim.fit; return [a[0] * X + a[1] * Y + a[2] + (aim.ox || 0), b[0] * X + b[1] * Y + b[2] + (aim.oy || 0)]; }
   const s = NOM_S; return [0.5 + X / s, 0.5 + Y / s * w / h];
 }
 
@@ -570,6 +570,7 @@ function finishCenter(b) {
   tele('aim centered');
 }
 function startPlay() {
+  aim.ox = 0; aim.oy = 0; aim.recAt = 0;
   aim.step = 5; aim.hits = 0; aim.miss = 0; aim.marks = []; aim.hist = []; aim.ready = false; aim.inSince = 0; aim.stepAt = performance.now();
   newTarget();
 }
@@ -638,7 +639,6 @@ function aimLoop() {
   } else if (aim.step === 5) {
     crosshair();
     const [fx, fy] = toScreen(aim.X, aim.Y, w, h);
-    aim.hist.push([now, fx, fy]); while (aim.hist.length && now - aim.hist[0][0] > 400) aim.hist.shift();
     const onScr = fx > 0 && fx < 1 && fy > 0 && fy < 1;
     if (!aim.ready) { if (onScr) { aim.inSince = aim.inSince || now; if (now - aim.inSince > 500) aim.ready = true; } else aim.inSince = 0; }
     const T = aim.tgt, tx = T.x * w, ty = T.y * h, tr = T.r * h, pulse = 1 + 0.04 * Math.sin(now / 180);
@@ -648,9 +648,15 @@ function aimLoop() {
     if (aim.boom && now - aim.boom.t < 500) { const a = (now - aim.boom.t) / 500; x.globalAlpha = 1 - a; ring(aim.boom.x * w, aim.boom.y * h, aim.boom.r * h * (1 + a * 2), '#ffb020', 8); x.globalAlpha = 1; }
     aim.marks.forEach(m => { x.fillStyle = m.hit ? 'rgba(61,220,132,.9)' : 'rgba(154,166,184,.7)'; x.beginPath(); x.arc(m.x * w, m.y * h, 6 * k, 0, 7); x.fill(); });
     txt = aim.ready ? 'פגיעות ' + aim.hits + '  ·  החטאות ' + aim.miss : 'הורד את הרובה וכוון אל המסך';
-    sub = 'כל בום = ירייה. כיול מחדש: הכפתור "כיול מטרות מחדש". יציאה: Esc';
+    sub = 'כל בום = ירייה. הכוונת זזה הצידה? כוון למרכז המסך והחזק את ההדק שנייה, בלי לדרוך. יציאה: Esc';
+    // re-centre: trigger held 1 s without a shot = the gun points at the screen centre now
+    const hold = gun.trig && gun.trigAt && aim.shotAt < gun.trigAt && (aim.recAt || 0) < gun.trigAt ? now - gun.trigAt : 0;
+    if (hold > 250) { ring(w / 2, h / 2, h * 0.05 * (1 - Math.min(1, hold / 1000)) + 6 * k, '#7fb0ff', 4); txt = 'ממשיך להחזיק… כוון למרכז המסך'; }
+    if (hold >= 1000) { aim.ox += 0.5 - fx; aim.oy += 0.5 - fy; aim.recAt = now; aim.sx = 0.5; aim.sy = 0.5; teleLine('recenter by ' + (0.5 - fx).toFixed(3) + ',' + (0.5 - fy).toFixed(3)); }
+    if (aim.recAt && now - aim.recAt < 1200) sub = 'הכוונת אופסה למרכז';
     if (aim.clickAt > aim.shotAt && now - aim.clickAt > 250 && now - aim.clickAt < 1200) sub = 'קליק: הרובה לא היה דרוך';
     aim.sx = aim.sx == null || !aim.ready ? fx : aim.sx + 0.5 * (fx - aim.sx); aim.sy = aim.sy == null || !aim.ready ? fy : aim.sy + 0.5 * (fy - aim.sy);
+    aim.hist.push([now, aim.sx, aim.sy]); while (aim.hist.length && now - aim.hist[0][0] > 400) aim.hist.shift();   // hits use exactly what is drawn
     const rx = aim.sx * w, ry = aim.sy * h, m = 40 * k;
     const cx = Math.max(m, Math.min(w - m, rx)), cy = Math.max(m, Math.min(h - m, ry)), fl = now - aim.flash < 150;
     if (cx !== rx || cy !== ry) {
