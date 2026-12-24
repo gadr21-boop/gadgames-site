@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>בדיקת חיישן אור</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#9aa6b8;font:18px/1.5 system-ui,sans-serif;overflow:hidden}
+#box{position:absolute;background:#fff;display:none}
+#ui{position:absolute;top:12px;inset-inline-start:12px;display:flex;gap:8px;flex-wrap:wrap;z-index:2}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #263244;background:#1b2433;color:#e8edf3;cursor:pointer}
+#msg{position:absolute;bottom:12px;inset-inline-start:12px;z-index:2}
+</style>
+</head>
+<body>
+<div id="ui">
+<button data-m="full">כל המסך: לבן ושחור</button>
+<button data-m="box">ריבוע במרכז: לבן ושחור</button>
+<button data-m="off">עצור (שחור)</button>
+<button id="fs">מסך מלא</button>
+</div>
+<div id="box"></div>
+<div id="msg">לבן חצי שנייה, שחור חצי שנייה, בלי הפסקה. מכוונים את הקנה למרכז.</div>
+<script>
+{
+const box = document.getElementById('box');
+let mode = 'off', t0 = performance.now();
+function frame(now) {
+  const on = mode !== 'off' && Math.floor((now - t0) / 500) % 2 === 0;
+  if (mode === 'full') { box.style.cssText = 'display:block;inset:0'; }
+  else if (mode === 'box') { const s = Math.min(innerWidth, innerHeight) * 0.3; box.style.cssText = 'display:block;width:' + s + 'px;height:' + s + 'px;left:' + (innerWidth - s) / 2 + 'px;top:' + (innerHeight - s) / 2 + 'px'; }
+  else box.style.display = 'none';
+  box.style.visibility = on ? 'visible' : 'hidden';
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+document.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => { mode = b.dataset.m; t0 = performance.now(); }));
+document.getElementById('fs').addEventListener('click', () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}); });
+}
+</script>
+</body>
+</html>
