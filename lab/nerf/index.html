@@ -593,7 +593,7 @@ function aimLoop() {
   let txt = '', sub = 'יציאה: Esc';
   if (aim.step === 1) {
     ring(w / 2, h / 2, h * 0.05, '#ff4040', 4); ring(w / 2, h / 2, 5 * k, '#ff4040');
-    txt = 'כוון לעיגול האדום במרכז, ולחץ על ההדק';
+    txt = 'כוון לעיגול האדום במרכז וירה';
     sub = aim.fit && !aim.full ? 'הרובה כבר מכויל: לחיצה אחת ומתחילים לירות.' : 'אחר כך יש עוד 5 מטרות כיול.';
   } else if (aim.step === 2) {
     txt = 'פעם אחת בלבד: כוון את הקנה ישר לתקרה, ולחץ שוב על ההדק';
@@ -602,8 +602,8 @@ function aimLoop() {
     const T = CAL[aim.idx], fl = now - aim.flash < 200;
     aim.cal.forEach(p => { x.fillStyle = 'rgba(61,220,132,.8)'; x.beginPath(); x.arc(p.t[0] * w, p.t[1] * h, 8 * k, 0, 7); x.fill(); });
     ring(T[0] * w, T[1] * h, h * 0.05, fl ? '#3ddc84' : '#ffb020', 4); ring(T[0] * w, T[1] * h, 5 * k, '#ffb020');
-    txt = 'כיול ' + (aim.idx + 1) + ' מתוך ' + CAL.length + ': כוון עם הקנה למטרה הצהובה ולחץ על ההדק';
-    sub = aim.warn || 'אין כוונת על המסך בזמן הכיול. מכוונים רק לפי הרובה.';
+    txt = 'כיול ' + (aim.idx + 1) + ' מתוך ' + CAL.length + ': דרוך, כוון עם הקנה למטרה הצהובה וירה';
+    sub = aim.warn || 'אין כוונת על המסך בזמן הכיול: המחשב מניח שפגעת בדיוק במטרה, וככה לומד את המרחק ואת המקום שלך.';
   } else if (aim.step === 5) {
     crosshair();
     const [fx, fy] = toScreen(aim.X, aim.Y, w, h);
