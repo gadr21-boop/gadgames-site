@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>ברווזי לילה</title>
+<style>
+:root{color-scheme:dark;--bg:#070b16;--panel:#111a2c;--line:#24324d;--ink:#eef2f8;--muted:#9aa6b8;--gold:#ffd23f;--red:#ff4f4f;--ok:#3ddc84}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:28px 20px;display:grid;gap:16px}
+h1{margin:0;font-size:32px}h1 b{color:var(--gold)}
+p{margin:0;color:var(--muted)}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
+button{font:inherit;font-weight:700;min-height:52px;border-radius:10px;border:1px solid var(--line);background:#1b2742;color:var(--ink);cursor:pointer}
+button.go{background:var(--gold);border-color:var(--gold);color:#1a1300}
+button:disabled{opacity:.45;cursor:default}
+.stat{display:flex;justify-content:space-between}.stat span:first-child{color:var(--muted)}
+.num{font-variant-numeric:tabular-nums;direction:ltr}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--muted)}
+input[type=number]{width:90px;font:inherit;background:#070b16;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
+#game{position:fixed;inset:0;background:#050912;display:none;cursor:none}
+#game.on{display:block}
+#game canvas{position:absolute;inset:0;width:100%;height:100%}
+</style>
+</head>
+<body>
+<main>
+<h1>ברווזי <b>לילה</b></h1>
+<p>ברווזים זוהרים עפים מעל האגם בלילה. יורים עם הרובה, 5 יריות במחסנית. כדי לטעון: מכוונים את הרובה לרצפה לרגע.</p>
+<div class="box">
+<button class="go" id="bt">1. חבר רובה</button>
+<div class="stat"><span>רובה</span><span id="st">לא מחובר</span></div>
+<div class="stat"><span>אור בקנה</span><span class="num" id="lv">–</span></div>
+</div>
+<div class="box">
+<button class="go" id="play" disabled>2. התחל משחק</button>
+<label>ירייה בלחיצה על ההדק, בלי לדרוך <input type="checkbox" id="trig" checked></label>
+<label>סף אור לפגיעה (mV) <input type="number" id="thr" value="35" step="5" min="10"></label>
+<p style="font-size:14px">בטלוויזיה: בהירות על המקסימום, החדר חשוך ככל האפשר. בסוף המשחק לסגור את הדף, כדי שהנתונים יגיעו ל־Claude.</p>
+</div>
+</main>
+<div id="game"><canvas id="c"></canvas></div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SVC = 'a3c87500-8ed3-4bdf-8a39-a01bebede295', CHR = 'a3c87501-8ed3-4bdf-8a39-a01bebede295', TEL = 'a3c87502-8ed3-4bdf-8a39-a01bebede295';
+const KEY = 'nerf-ducks';
+const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } })();
+const save = o => { Object.assign(saved, o); try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} };
+if (saved.thr) $('thr').value = saved.thr;
+if (saved.trig === false) $('trig').checked = false;
+$('thr').onchange = e => save({thr: +e.target.value});
+$('trig').onchange = e => save({trig: e.target.checked});
+
+// ---------- gun over Bluetooth ----------
+const gun = {on: false, trig: false, shots: null, ldr: null, a: [0, 0, 1]};
+const ldrH = [];
+let dev = null, telCh = null;
+async function connect() {
+  if (!navigator.bluetooth) { $('st').textContent = 'צריך Chrome או Edge'; return; }
+  try {
+    const d = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'Nerf'}], optionalServices: [SVC]});
+    if (d !== dev) d.addEventListener('gattserverdisconnected', lost);
+    dev = d; await link();
+  } catch (e) { $('st').textContent = 'נכשל: ' + e.message; }
+}
+async function link() {
+  $('st').textContent = 'מתחבר…';
+  const svc = await (await dev.gatt.connect()).getPrimaryService(SVC);
+  const ch = await svc.getCharacteristic(CHR);
+  ch.addEventListener('characteristicvaluechanged', e => packet(e.target.value));
+  await ch.startNotifications();
+  try { telCh = await svc.getCharacteristic(TEL); } catch (e) { telCh = null; }
+  gun.on = true; gun.shots = null; $('st').textContent = 'מחובר ✓'; $('play').disabled = false;
+}
+function lost() {
+  gun.on = false; $('st').textContent = 'התנתק, מתחבר מחדש…';
+  const retry = async () => { if (gun.on || !dev) return; try { await link(); } catch (e) { setTimeout(retry, 2000); } };
+  setTimeout(retry, 1000);
+}
+let pk = 0;
+function packet(v) {
+  const t = performance.now(), f = v.getUint8(16), trig = !!(f & 1), shots = f >> 1;
+  gun.a = [v.getInt16(10, true) / 2048, v.getInt16(12, true) / 2048, v.getInt16(14, true) / 2048];
+  if (v.byteLength >= 19) { gun.ldr = v.getUint16(17, true); ldrH.push([t, gun.ldr]); while (ldrH.length && t - ldrH[0][0] > 3000) ldrH.shift(); }
+  if (trig && !gun.trig && $('trig').checked) fire();
+  gun.trig = trig;
+  if (gun.shots === null) gun.shots = shots; else if (shots !== gun.shots) { gun.shots = shots; if (!$('trig').checked) fire(); }
+  if ((++pk & 7) === 0 && gun.ldr != null) $('lv').textContent = gun.ldr + ' mV';
+  reloadCheck(t);
+}
+const telQ = []; let telBusy = false;
+async function tele(text) {
+  if (!telCh || !gun.on) return;
+  if (telQ.length < 40) telQ.push(new Date().toLocaleTimeString() + ' ' + text + '\n');
+  if (telBusy) return; telBusy = true;
+  try { while (telQ.length) { const b = new TextEncoder().encode(telQ.shift()); for (let i = 0; i < b.length; i += 20) await telCh.writeValueWithResponse(b.slice(i, i + 20)); } }
+  catch (e) { telQ.length = 0; }
+  telBusy = false;
+}
+
+// ---------- sounds (made here, nothing loaded) ----------
+let AC = null;
+function tone(f0, f1, dur, type, vol) {
+  try {
+    AC = AC || new AudioContext();
+    const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur);
+  } catch (e) {}
+}
+const sfx = {
+  shot: () => { tone(180, 40, 0.18, 'square', 0.25); },
+  hit: () => { tone(900, 1500, 0.08, 'triangle', 0.3); setTimeout(() => tone(1500, 600, 0.25, 'triangle', 0.25), 80); },
+  empty: () => tone(320, 300, 0.05, 'square', 0.12),
+  reload: () => { tone(500, 700, 0.06, 'square', 0.15); setTimeout(() => tone(700, 1000, 0.08, 'square', 0.15), 90); },
+  away: () => tone(600, 200, 0.5, 'sawtooth', 0.12),
+  honk: () => { tone(420, 380, 0.09, 'sawtooth', 0.08); setTimeout(() => tone(400, 360, 0.09, 'sawtooth', 0.08), 120); }
+};
+
+// ---------- game ----------
+const SIZES = [{n: 'גדול', r: 0.095, pts: 100, sp: 0.20}, {n: 'בינוני', r: 0.07, pts: 200, sp: 0.26}, {n: 'קטן', r: 0.05, pts: 400, sp: 0.32}];
+const G = {on: false, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: '', msgAt: 0, pause: 0, ref: null, downSince: 0, lastT: 0};
+function spawn() {
+  const s = SIZES[Math.floor(Math.random() * SIZES.length)];
+  const fromLeft = Math.random() < 0.5, sp = s.sp * (1 + (G.round - 1) * 0.12);
+  const ang = (fromLeft ? -1 : 1) * (0.35 + Math.random() * 0.5);
+  G.duck = {x: fromLeft ? 0.12 : 0.88, y: 0.82, vx: (fromLeft ? 1 : -1) * Math.abs(Math.sin(ang)) * sp, vy: -Math.cos(ang) * sp, r: s.r, size: s, born: performance.now(), life: 7000 - Math.min(3000, (G.round - 1) * 400), state: 'fly', flap: 0, turnAt: performance.now() + 900 + Math.random() * 1200};
+  sfx.honk();
+}
+function fire() {
+  if (!G.on || G.fl || G.pause > performance.now()) return;
+  if (G.ammo <= 0) { sfx.empty(); flashMsg('המחסנית ריקה: כוון את הרובה לרצפה כדי לטעון'); return; }
+  G.ammo--; G.shots++; sfx.shot();
+  const a = gun.a, n = Math.hypot(...a) || 1, u = a.map(v => v / n);
+  G.ref = G.ref ? G.ref.map((v, i) => v * 0.7 + u[i] * 0.3) : u;   // how the gun is held while aiming at the screen
+  const d = G.duck;
+  G.fl = {t0: performance.now(), d: d && d.state === 'fly' ? {x: d.x, y: d.y, r: d.r, size: d.size} : null, ammoLeft: G.ammo};
+}
+function reloadCheck(t) {
+  if (!G.on || !G.ref || G.ammo >= 5) { G.downSince = 0; return; }
+  const a = gun.a, n = Math.hypot(...a) || 1, dot = (a[0] * G.ref[0] + a[1] * G.ref[1] + a[2] * G.ref[2]) / n;
+  if (dot < Math.cos(55 * Math.PI / 180)) {   // turned far away from the aiming pose (barrel to the floor)
+    G.downSince = G.downSince || t;
+    if (t - G.downSince > 300) { G.ammo = 5; G.downSince = 0; sfx.reload(); flashMsg('נטען! 5 יריות'); tele('reload'); }
+  } else G.downSince = 0;
+}
+function flashMsg(m) { G.msg = m; G.msgAt = performance.now(); }
+function decide(F) {
+  const t0 = F.t0, w = (a, b) => ldrH.filter(p => p[0] >= t0 + a && p[0] <= t0 + b).map(p => p[1]);
+  const preW = w(-90, 5), darkW = w(30, 260), peakW = w(160, 680);
+  const pre = preW.length ? Math.max(...preW) : 0, dark = darkW.length ? Math.min(...darkW) : 0, peak = peakW.length ? Math.max(...peakW) : 0;
+  const rise = Math.max(peak - dark, pre - dark), hit = !!F.d && rise >= +$('thr').value;
+  if (hit && G.duck && G.duck.state === 'fly') {
+    const d = G.duck; d.state = 'hit'; d.hitAt = performance.now(); G.hits++; G.score += d.size.pts;
+    G.fx.push({x: d.x, y: d.y, t: performance.now(), pts: d.size.pts}); sfx.hit();
+  }
+  tele('shot ' + (hit ? 'HIT' : 'miss') + ' duck ' + (F.d ? F.d.size.n + ' r' + F.d.r : 'none') + ' rise ' + rise + ' pre ' + pre + ' dark ' + dark + ' peak ' + peak + ' thr ' + $('thr').value +
+    ' ammo ' + F.ammoLeft + ' score ' + G.score + ' trace ' + ldrH.filter(p => p[0] >= t0 - 90 && p[0] <= t0 + 700).map(p => Math.round(p[0] - t0) + ':' + p[1]).join(' '));
+}
+function step(dt, now) {
+  const d = G.duck;
+  if (!d) { if (G.ducksLeft > 0 && now > G.pause) { G.ducksLeft--; spawn(); } else if (G.ducksLeft <= 0 && now > G.pause) endRound(now); return; }
+  if (d.state === 'fly') {
+    d.flap += dt * 12;
+    d.x += d.vx * dt; d.y += d.vy * dt;
+    if (d.x < d.r * 0.8 || d.x > 1 - d.r * 0.8) { d.vx = -d.vx; d.x = Math.max(d.r * 0.8, Math.min(1 - d.r * 0.8, d.x)); }
+    if (d.y < 0.08 + d.r || d.y > 0.78) { d.vy = -d.vy; d.y = Math.max(0.08 + d.r, Math.min(0.78, d.y)); }
+    if (now > d.turnAt) { const a = (Math.random() - 0.5) * 1.6, c = Math.cos(a), s = Math.sin(a); [d.vx, d.vy] = [d.vx * c - d.vy * s, d.vx * s + d.vy * c]; d.turnAt = now + 800 + Math.random() * 1400; }
+    if (now - d.born > d.life) { d.state = 'away'; d.vx = 0; d.vy = -0.6; G.escaped++; sfx.away(); flashMsg('הברווז ברח!'); tele('duck escaped ' + d.size.n); }
+  } else if (d.state === 'hit') {
+    if (now - d.hitAt > 450) { d.vy += 1.6 * dt; d.y += d.vy * dt; }
+    if (d.y > 0.95) { G.duck = null; G.pause = now + 700; }
+  } else if (d.state === 'away') {
+    d.y += d.vy * dt; d.flap += dt * 16;
+    if (d.y < -0.2) { G.duck = null; G.pause = now + 700; }
+  }
+}
+function endRound(now) {
+  tele('round ' + G.round + ' done: hits ' + G.hits + ' shots ' + G.shots + ' escaped ' + G.escaped + ' score ' + G.score);
+  flashMsg('סיבוב ' + G.round + ' הסתיים · ' + G.hits + ' פגיעות'); G.round++; G.ducksLeft = 10; G.pause = now + 2500;
+}
+// ---------- drawing ----------
+const stars = Array.from({length: 70}, () => [Math.random(), Math.random() * 0.6, Math.random()]);
+function drawDuck(x, d, W, H, now) {
+  const cx = d.x * W, cy = d.y * H, R = d.r * H, dir = d.vx >= 0 ? 1 : -1, dead = d.state === 'hit';
+  x.save(); x.translate(cx, cy);
+  if (dead) x.rotate(now - d.hitAt > 450 ? Math.PI : 0.4);
+  x.scale(dir, 1);
+  // body: a glowing round duck, bright so the barrel's light sensor sees it on the dark sky
+  x.shadowColor = '#ffe680'; x.shadowBlur = R * 0.6;
+  x.fillStyle = dead ? '#e8e2c8' : '#ffd84a';
+  x.beginPath(); x.ellipse(0, 0, R * 0.78, R * 0.52, 0, 0, 7); x.fill();
+  x.beginPath(); x.arc(R * 0.62, -R * 0.36, R * 0.32, 0, 7); x.fill();
+  x.shadowBlur = 0;
+  // wing
+  const fl = d.state === 'fly' || d.state === 'away' ? Math.sin(d.flap) : 0.2;
+  x.fillStyle = dead ? '#cfc7a6' : '#ffb21e';
+  x.beginPath(); x.ellipse(-R * 0.12, -R * 0.12 - fl * R * 0.35, R * 0.48, R * 0.2 + Math.abs(fl) * R * 0.16, -0.3 - fl * 0.6, 0, 7); x.fill();
+  // beak and eye
+  x.fillStyle = '#ff7a1a'; x.beginPath(); x.moveTo(R * 0.88, -R * 0.4); x.lineTo(R * 1.22, -R * 0.3); x.lineTo(R * 0.88, -R * 0.22); x.fill();
+  x.fillStyle = '#1a1300'; x.beginPath();
+  if (dead) { x.lineWidth = R * 0.06; x.strokeStyle = '#1a1300'; x.moveTo(R * 0.6, -R * 0.5); x.lineTo(R * 0.76, -R * 0.36); x.moveTo(R * 0.76, -R * 0.5); x.lineTo(R * 0.6, -R * 0.36); x.stroke(); }
+  else { x.arc(R * 0.7, -R * 0.42, R * 0.07, 0, 7); x.fill(); }
+  x.restore();
+}
+function frame(now) {
+  if (!G.on) return;
+  const c = $('c'), x = c.getContext('2d'), k = devicePixelRatio;
+  if (c.width !== c.clientWidth * k) { c.width = c.clientWidth * k; c.height = c.clientHeight * k; }
+  const W = c.width, H = c.height, dt = Math.min(0.05, (now - (G.lastT || now)) / 1000); G.lastT = now;
+  if (G.fl) {   // the light-gun moment: all black, then a white box over the duck; the gun's sensor decides
+    const e = now - G.fl.t0, BL = 150, WH = 300, WAIT = 220, d = G.fl.d;
+    x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+    if (d && e >= BL && e < BL + WH) { const S = d.r * H * 2.2; x.fillStyle = '#fff'; x.fillRect(d.x * W - S / 2, d.y * H - S / 2, S, S); }
+    if (e >= BL + WH + WAIT) { const F = G.fl; G.fl = null; decide(F); }
+    requestAnimationFrame(frame); return;
+  }
+  step(dt, now);
+  // night sky, dark so only the ducks are bright
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#060a18'); g.addColorStop(0.75, '#0b1430'); g.addColorStop(1, '#0a1a22');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  x.fillStyle = 'rgba(200,210,255,.35)'; stars.forEach(s => { x.fillRect(s[0] * W, s[1] * H, 2 * k, 2 * k); });
+  x.fillStyle = 'rgba(190,200,230,.18)'; x.beginPath(); x.arc(W * 0.85, H * 0.16, H * 0.05, 0, 7); x.fill();
+  // lake and reeds
+  x.fillStyle = '#081620'; x.fillRect(0, H * 0.84, W, H * 0.16);
+  x.fillStyle = '#0c1f16'; for (let i = 0; i < 40; i++) { const rx = (i / 40) * W + (i % 3) * 7 * k, rh = H * (0.06 + ((i * 37) % 10) / 100); x.fillRect(rx, H * 0.86 - rh, 4 * k, rh); }
+  if (G.duck) drawDuck(x, G.duck, W, H, now);
+  G.fx = G.fx.filter(f => now - f.t < 900);
+  G.fx.forEach(f => { const a = 1 - (now - f.t) / 900; x.globalAlpha = a; x.fillStyle = '#fff'; x.font = '800 ' + (H * 0.04) + 'px system-ui'; x.textAlign = 'center'; x.fillText('+' + f.pts, f.x * W, f.y * H - H * 0.08 - (1 - a) * H * 0.05); x.globalAlpha = 1; });
+  // HUD: score, round, ammo shells
+  x.textAlign = 'start'; x.fillStyle = 'rgba(238,242,248,.85)'; x.font = '800 ' + (H * 0.035) + 'px system-ui';
+  x.fillText('ניקוד ' + G.score, W * 0.03, H * 0.96);
+  x.textAlign = 'center'; x.fillText('סיבוב ' + G.round + ' · נשארו ' + (G.ducksLeft + (G.duck ? 1 : 0)) + ' ברווזים', W * 0.5, H * 0.96);
+  for (let i = 0; i < 5; i++) { x.fillStyle = i < G.ammo ? '#ff4f4f' : 'rgba(255,255,255,.12)'; x.fillRect(W * 0.95 - i * H * 0.03, H * 0.915, H * 0.018, H * 0.05); }
+  if (G.ammo === 0) { x.fillStyle = '#ff4f4f'; x.font = '800 ' + (H * 0.03) + 'px system-ui'; x.textAlign = 'center'; x.fillText('טען: כוון לרצפה', W * 0.88, H * 0.89); }
+  if (G.msg && now - G.msgAt < 1600) { x.fillStyle = '#fff'; x.font = '800 ' + (H * 0.055) + 'px system-ui'; x.textAlign = 'center'; x.fillText(G.msg, W / 2, H * 0.12); }
+  requestAnimationFrame(frame);
+}
+function play() {
+  Object.assign(G, {on: true, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: 'מוכנים?', msgAt: performance.now(), pause: performance.now() + 1500, ref: null, lastT: 0});
+  $('game').classList.add('on'); document.documentElement.requestFullscreen().catch(() => {});
+  try { AC = AC || new AudioContext(); AC.resume(); } catch (e) {}
+  tele('ducks start, trigger mode ' + $('trig').checked + ', thr ' + $('thr').value + ', screen ' + innerWidth + 'x' + innerHeight);
+  requestAnimationFrame(frame);
+}
+function stop() { if (G.on) tele('ducks stop: hits ' + G.hits + ' shots ' + G.shots + ' escaped ' + G.escaped + ' score ' + G.score); G.on = false; $('game').classList.remove('on'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); if (e.key === 'r' && G.on) { G.ammo = 5; sfx.reload(); } });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && G.on) stop(); });
+$('bt').onclick = connect;
+$('play').onclick = play;
+}
+</script>
+</body>
+</html>
