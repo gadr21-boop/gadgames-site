@@ -47,6 +47,7 @@ input[type=number]{width:90px;font:inherit;background:#070b16;color:var(--ink);b
 const $ = id => document.getElementById(id);
 const SVC = 'a3c87500-8ed3-4bdf-8a39-a01bebede295', CHR = 'a3c87501-8ed3-4bdf-8a39-a01bebede295', TEL = 'a3c87502-8ed3-4bdf-8a39-a01bebede295';
 const KEY = 'nerf-ducks';
+const DEMO = /demo/.test(location.search);
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } })();
 const save = o => { Object.assign(saved, o); try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} };
 if (saved.thr) $('thr').value = saved.thr;
@@ -123,12 +124,12 @@ const sfx = {
 
 // ---------- game ----------
 const SIZES = [{n: 'גדול', r: 0.095, pts: 100, sp: 0.20}, {n: 'בינוני', r: 0.07, pts: 200, sp: 0.26}, {n: 'קטן', r: 0.05, pts: 400, sp: 0.32}];
-const G = {on: false, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: '', msgAt: 0, pause: 0, ref: null, downSince: 0, lastT: 0};
+const G = {roundRes: [], idx: 0, on: false, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: '', msgAt: 0, pause: 0, ref: null, downSince: 0, lastT: 0};
 function spawn() {
   const s = SIZES[Math.floor(Math.random() * SIZES.length)];
   const fromLeft = Math.random() < 0.5, sp = s.sp * (1 + (G.round - 1) * 0.12);
   const ang = (fromLeft ? -1 : 1) * (0.35 + Math.random() * 0.5);
-  G.duck = {x: fromLeft ? 0.12 : 0.88, y: 0.82, vx: (fromLeft ? 1 : -1) * Math.abs(Math.sin(ang)) * sp, vy: -Math.cos(ang) * sp, r: s.r, size: s, born: performance.now(), life: 7000 - Math.min(3000, (G.round - 1) * 400), state: 'fly', flap: 0, turnAt: performance.now() + 900 + Math.random() * 1200};
+  G.duck = {x: fromLeft ? 0.12 : 0.88, y: 0.68, vx: (fromLeft ? 1 : -1) * Math.abs(Math.sin(ang)) * sp, vy: -Math.cos(ang) * sp, r: s.r, size: s, born: performance.now(), life: 7000 - Math.min(3000, (G.round - 1) * 400), state: 'fly', flap: 0, turnAt: performance.now() + 900 + Math.random() * 1200};
   sfx.honk();
 }
 function fire() {
@@ -159,9 +160,10 @@ function decide(F) {
   const t0 = F.t0, w = (a, b) => ldrH.filter(p => p[0] >= t0 + a && p[0] <= t0 + b).map(p => p[1]);
   const preW = w(-90, 5), darkW = w(30, 260), peakW = w(160, 680);
   const pre = preW.length ? Math.max(...preW) : 0, dark = darkW.length ? Math.min(...darkW) : 0, peak = peakW.length ? Math.max(...peakW) : 0;
-  const rise = Math.max(peak - dark, pre - dark), hit = !!F.d && rise >= +$('thr').value;
+  let rise = Math.max(peak - dark, pre - dark), hit = !!F.d && rise >= +$('thr').value;
+  if (DEMO && F.d && G.click) { const H = $('c').height, W = $('c').width; hit = Math.hypot((G.click[0] - F.d.x) * W, (G.click[1] - F.d.y) * H) < F.d.r * H * 1.3; }
   if (hit && G.duck && G.duck.state === 'fly') {
-    const d = G.duck; d.state = 'hit'; d.hitAt = performance.now(); G.hits++; G.score += d.size.pts;
+    const d = G.duck; d.state = 'hit'; d.hitAt = performance.now(); G.hits++; G.score += d.size.pts; G.roundRes[G.idx] = 'hit'; burstFeathers(d, $('c').width, $('c').height);
     G.fx.push({x: d.x, y: d.y, t: performance.now(), pts: d.size.pts}); sfx.hit();
   }
   tele('shot ' + (hit ? 'HIT' : 'miss') + ' duck ' + (F.d ? F.d.size.n + ' r' + F.d.r : 'none') + ' rise ' + rise + ' pre ' + pre + ' dark ' + dark + ' peak ' + peak + ' thr ' + $('thr').value +
@@ -169,17 +171,17 @@ function decide(F) {
 }
 function step(dt, now) {
   const d = G.duck;
-  if (!d) { if (G.ducksLeft > 0 && now > G.pause) { G.ducksLeft--; spawn(); } else if (G.ducksLeft <= 0 && now > G.pause) endRound(now); return; }
+  if (!d) { if (G.ducksLeft > 0 && now > G.pause) { G.idx = 10 - G.ducksLeft; G.ducksLeft--; spawn(); } else if (G.ducksLeft <= 0 && now > G.pause) endRound(now); return; }
   if (d.state === 'fly') {
     d.flap += dt * 12;
     d.x += d.vx * dt; d.y += d.vy * dt;
-    if (d.x < d.r * 0.8 || d.x > 1 - d.r * 0.8) { d.vx = -d.vx; d.x = Math.max(d.r * 0.8, Math.min(1 - d.r * 0.8, d.x)); }
-    if (d.y < 0.08 + d.r || d.y > 0.78) { d.vy = -d.vy; d.y = Math.max(0.08 + d.r, Math.min(0.78, d.y)); }
+    if ((d.x < 0.06 && d.vx < 0) || (d.x > 0.94 && d.vx > 0)) d.vx = -d.vx;
+    if ((d.y < 0.08 + d.r && d.vy < 0) || (d.y > 0.6 && d.vy > 0)) d.vy = -d.vy;
     if (now > d.turnAt) { const a = (Math.random() - 0.5) * 1.6, c = Math.cos(a), s = Math.sin(a); [d.vx, d.vy] = [d.vx * c - d.vy * s, d.vx * s + d.vy * c]; d.turnAt = now + 800 + Math.random() * 1400; }
-    if (now - d.born > d.life) { d.state = 'away'; d.vx = 0; d.vy = -0.6; G.escaped++; sfx.away(); flashMsg('הברווז ברח!'); tele('duck escaped ' + d.size.n); }
+    if (now - d.born > d.life) { d.state = 'away'; d.vx = 0; d.vy = -0.6; G.escaped++; G.roundRes[G.idx] = 'away'; sfx.away(); flashMsg('הברווז ברח!'); tele('duck escaped ' + d.size.n); }
   } else if (d.state === 'hit') {
     if (now - d.hitAt > 450) { d.vy += 1.6 * dt; d.y += d.vy * dt; }
-    if (d.y > 0.95) { G.duck = null; G.pause = now + 700; }
+    if (d.y > WATER + 0.02) { splashes.push({x: d.x, y: WATER + 0.03, t: now}); sfx.away(); G.duck = null; G.pause = now + 800; }
   } else if (d.state === 'away') {
     d.y += d.vy * dt; d.flap += dt * 16;
     if (d.y < -0.2) { G.duck = null; G.pause = now + 700; }
@@ -187,31 +189,233 @@ function step(dt, now) {
 }
 function endRound(now) {
   tele('round ' + G.round + ' done: hits ' + G.hits + ' shots ' + G.shots + ' escaped ' + G.escaped + ' score ' + G.score);
-  flashMsg('סיבוב ' + G.round + ' הסתיים · ' + G.hits + ' פגיעות'); G.round++; G.ducksLeft = 10; G.pause = now + 2500;
+  flashMsg('סיבוב ' + G.round + ' הסתיים · ' + G.hits + ' פגיעות'); G.round++; G.ducksLeft = 10; G.roundRes = []; G.pause = now + 2500;
 }
 // ---------- drawing ----------
-const stars = Array.from({length: 70}, () => [Math.random(), Math.random() * 0.6, Math.random()]);
-function drawDuck(x, d, W, H, now) {
-  const cx = d.x * W, cy = d.y * H, R = d.r * H, dir = d.vx >= 0 ? 1 : -1, dead = d.state === 'hit';
-  x.save(); x.translate(cx, cy);
-  if (dead) x.rotate(now - d.hitAt > 450 ? Math.PI : 0.4);
-  x.scale(dir, 1);
-  // body: a glowing round duck, bright so the barrel's light sensor sees it on the dark sky
-  x.shadowColor = '#ffe680'; x.shadowBlur = R * 0.6;
-  x.fillStyle = dead ? '#e8e2c8' : '#ffd84a';
-  x.beginPath(); x.ellipse(0, 0, R * 0.78, R * 0.52, 0, 0, 7); x.fill();
-  x.beginPath(); x.arc(R * 0.62, -R * 0.36, R * 0.32, 0, 7); x.fill();
-  x.shadowBlur = 0;
-  // wing
-  const fl = d.state === 'fly' || d.state === 'away' ? Math.sin(d.flap) : 0.2;
-  x.fillStyle = dead ? '#cfc7a6' : '#ffb21e';
-  x.beginPath(); x.ellipse(-R * 0.12, -R * 0.12 - fl * R * 0.35, R * 0.48, R * 0.2 + Math.abs(fl) * R * 0.16, -0.3 - fl * 0.6, 0, 7); x.fill();
-  // beak and eye
-  x.fillStyle = '#ff7a1a'; x.beginPath(); x.moveTo(R * 0.88, -R * 0.4); x.lineTo(R * 1.22, -R * 0.3); x.lineTo(R * 0.88, -R * 0.22); x.fill();
-  x.fillStyle = '#1a1300'; x.beginPath();
-  if (dead) { x.lineWidth = R * 0.06; x.strokeStyle = '#1a1300'; x.moveTo(R * 0.6, -R * 0.5); x.lineTo(R * 0.76, -R * 0.36); x.moveTo(R * 0.76, -R * 0.5); x.lineTo(R * 0.6, -R * 0.36); x.stroke(); }
-  else { x.arc(R * 0.7, -R * 0.42, R * 0.07, 0, 7); x.fill(); }
+// Everything is painted here (no images): a lake at dusk under the moon, and mallard drakes.
+const WATER = 0.7;          // water line, fraction of the height
+let BG = null, BGW = 0, BGH = 0, feathers = [], splashes = [];
+function rnd(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function buildBG(W, H) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), R = rnd(7);
+  const hz = H * 0.6;                                    // horizon behind the trees
+  // sky: deep night at the top, the last violet and ember of dusk at the horizon
+  let g = x.createLinearGradient(0, 0, 0, hz);
+  g.addColorStop(0, '#02040b'); g.addColorStop(0.35, '#081129'); g.addColorStop(0.7, '#1d1a3d'); g.addColorStop(0.9, '#3d2440'); g.addColorStop(1, '#5a2f34');
+  x.fillStyle = g; x.fillRect(0, 0, W, hz + 2);
+  // stars, denser and smaller high up
+  for (let i = 0; i < 260; i++) {
+    const sx = R() * W, sy = Math.pow(R(), 1.6) * hz * 0.8, a = 0.25 + R() * 0.6, s = (R() < 0.08 ? 1.6 : 0.8) * (H / 900);
+    x.fillStyle = 'rgba(225,232,255,' + a + ')'; x.beginPath(); x.arc(sx, sy, s, 0, 7); x.fill();
+  }
+  // moon with a wide halo and soft maria
+  const mx = W * 0.8, my = H * 0.17, mr = H * 0.05;
+  g = x.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * 7);
+  g.addColorStop(0, 'rgba(255,244,214,.28)'); g.addColorStop(0.3, 'rgba(180,170,220,.08)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(mx - mr * 7, my - mr * 7, mr * 14, mr * 14);
+  g = x.createRadialGradient(mx - mr * 0.3, my - mr * 0.3, mr * 0.1, mx, my, mr);
+  g.addColorStop(0, '#fffaf0'); g.addColorStop(0.7, '#efe6cc'); g.addColorStop(1, '#cfc4a4');
+  x.fillStyle = g; x.beginPath(); x.arc(mx, my, mr, 0, 7); x.fill();
+  [[-0.3, -0.2, 0.28], [0.25, 0.1, 0.22], [-0.05, 0.35, 0.16], [0.35, -0.35, 0.12]].forEach(([dx, dy, r]) => { x.fillStyle = 'rgba(150,140,115,.22)'; x.beginPath(); x.arc(mx + dx * mr, my + dy * mr, r * mr, 0, 7); x.fill(); });
+  // thin clouds drifting across the glow
+  for (let i = 0; i < 9; i++) {
+    const cx = R() * W, cy = hz * (0.25 + R() * 0.5), rw = W * (0.08 + R() * 0.14), rh = H * (0.012 + R() * 0.02);
+    g = x.createRadialGradient(cx, cy, 0, cx, cy, rw);
+    g.addColorStop(0, 'rgba(120,105,150,.22)'); g.addColorStop(1, 'rgba(120,105,150,0)');
+    x.save(); x.translate(cx, cy); x.scale(1, rh / rw); x.translate(-cx, -cy); x.fillStyle = g; x.beginPath(); x.arc(cx, cy, rw, 0, 7); x.fill(); x.restore();
+  }
+  // far hills, two layers of haze
+  [['#191734', 0.56, 0.05], ['#110f24', 0.6, 0.035]].forEach(([col, base, amp], k) => {
+    x.fillStyle = col; x.beginPath(); x.moveTo(0, H);
+    for (let px = 0; px <= W; px += W / 120) {
+      const t = px / W, y = H * (base - amp * (0.5 + 0.5 * Math.sin(t * 6.3 + k * 2) * Math.sin(t * 2.1 + 1 + k) + 0.15 * Math.sin(t * 23 + k)));
+      x.lineTo(px, y);
+    }
+    x.lineTo(W, H); x.fill();
+  });
+  // tree line: pines of many heights
+  x.fillStyle = '#05050c';
+  x.fillRect(0, WATER * H - H * 0.03, W, H * 0.032);
+  for (let px = -20; px < W + 20; px += H * (0.012 + R() * 0.012)) {
+    const th = H * (0.07 + R() * 0.12) * (R() < 0.15 ? 1.35 : 1), tw = th * (0.26 + R() * 0.1), by = WATER * H - H * 0.02 + R() * H * 0.012;
+    x.beginPath(); x.moveTo(px, by - th);
+    for (let s = 1; s <= 5; s++) { const yy = by - th + (th * s) / 5, ww = tw * (s / 5); x.lineTo(px + ww, yy); x.lineTo(px + ww * 0.45, yy); }
+    for (let s = 5; s >= 1; s--) { const yy = by - th + (th * s) / 5, ww = tw * (s / 5); x.lineTo(px - ww * 0.45, yy); x.lineTo(px - ww, yy); }
+    x.closePath(); x.fill();
+  }
+  // lake: dark water that mirrors the sky colours
+  g = x.createLinearGradient(0, WATER * H, 0, H);
+  g.addColorStop(0, '#1a1730'); g.addColorStop(0.25, '#0c0e22'); g.addColorStop(1, '#03050c');
+  x.fillStyle = g; x.fillRect(0, WATER * H, W, H);
+  x.save(); x.globalAlpha = 0.45; x.translate(0, WATER * H * 2); x.scale(1, -1); x.drawImage(c, 0, WATER * H - H * 0.22, W, H * 0.22, 0, WATER * H - H * 0.22, W, H * 0.22); x.restore();
+
+  // mist over the water
+  g = x.createLinearGradient(0, WATER * H - H * 0.05, 0, WATER * H + H * 0.04);
+  g.addColorStop(0, 'rgba(110,100,140,0)'); g.addColorStop(0.5, 'rgba(110,100,140,.16)'); g.addColorStop(1, 'rgba(110,100,140,0)');
+  x.fillStyle = g; x.fillRect(0, WATER * H - H * 0.05, W, H * 0.09);
+  // near bank with reeds (the animated cattails are drawn on top every frame)
+  x.fillStyle = '#04060a';
+  x.beginPath(); x.moveTo(0, H); x.lineTo(0, H * 0.93);
+  for (let px = 0; px <= W; px += W / 60) x.lineTo(px, H * (0.935 + 0.012 * Math.sin(px / W * 17)));
+  x.lineTo(W, H); x.fill();
+  for (let i = 0; i < 220; i++) {
+    const px = R() * W, ph = H * (0.03 + R() * 0.09), lean = (R() - 0.5) * ph * 0.4;
+    x.strokeStyle = R() < 0.5 ? '#07120c' : '#0a1810'; x.lineWidth = 1 + R() * 2 * (H / 900);
+    x.beginPath(); x.moveTo(px, H * 0.95); x.quadraticCurveTo(px + lean * 0.3, H * 0.95 - ph * 0.6, px + lean, H * 0.95 - ph); x.stroke();
+  }
+  return c;
+}
+function drawWater(x, W, H, now) {
+  // moon path: broken shimmering strokes on the water under the moon
+  const mx = W * 0.8, t = now / 1000;
+  for (let i = 0; i < 26; i++) {
+    const yy = WATER * H + H * 0.02 + i * H * 0.0055, spread = W * (0.012 + i * 0.0016), a = 0.32 - i * 0.011;
+    const off = Math.sin(t * 1.3 + i * 1.7) * spread * 0.5;
+    x.fillStyle = 'rgba(255,240,205,' + Math.max(0, a) + ')';
+    x.fillRect(mx - spread + off, yy, spread * (0.6 + 0.4 * Math.sin(t * 2 + i)), Math.max(1, H * 0.0018));
+  }
+  // gentle ripples
+  x.strokeStyle = 'rgba(160,150,200,.06)'; x.lineWidth = 1;
+  for (let i = 0; i < 6; i++) { const yy = WATER * H + H * (0.03 + i * 0.022); x.beginPath(); for (let px = 0; px <= W; px += W / 40) x.lineTo(px, yy + Math.sin(px / W * 30 + t * 1.2 + i) * H * 0.002); x.stroke(); }
+}
+function drawCattails(x, W, H, now) {
+  const t = now / 1000;
+  [[0.03, 0.2, 1], [0.06, 0.16, 0.8], [0.09, 0.22, 1.1], [0.93, 0.19, 1], [0.96, 0.24, 1.2], [0.985, 0.15, 0.7]].forEach(([fx, fh, s], i) => {
+    const bx = fx * W, by = H, h = fh * H, sway = Math.sin(t * 0.9 + i * 1.3) * h * 0.05, tx = bx + sway, ty = by - h;
+    x.strokeStyle = '#06100a'; x.lineWidth = 3 * s * (H / 900);
+    x.beginPath(); x.moveTo(bx, by); x.quadraticCurveTo(bx + sway * 0.3, by - h * 0.5, tx, ty); x.stroke();
+    x.fillStyle = '#1a0f08'; x.beginPath(); x.ellipse(tx, ty + h * 0.08, 6 * s * (H / 900), h * 0.09, sway / h, 0, 7); x.fill();
+    x.strokeStyle = '#06100a'; x.lineWidth = 2 * s * (H / 900);
+    x.beginPath(); x.moveTo(bx - 10 * s, by); x.quadraticCurveTo(bx - 30 * s + sway, by - h * 0.4, bx - 46 * s + sway * 1.5, by - h * 0.7); x.stroke();
+  });
+}
+// a mallard drake in side view; R = half the body length in pixels, dir = 1 flies right
+function wingPath(x, R, near) {
+  // a long pointed wing with its feathers; drawn upward from the shoulder, then scaled by the flap
+  x.beginPath();
+  x.moveTo(-R * 0.2, 0);
+  x.quadraticCurveTo(-R * 0.1, -R * 0.55, R * 0.25, -R * 1.25);
+  x.quadraticCurveTo(R * 0.35, -R * 0.75, R * 0.45, -R * 0.1);
+  x.closePath();
+  x.fillStyle = near ? '#8f877b' : '#5e584f'; x.fill();
+  // speculum: the blue patch with white edges
+  x.save(); x.clip();
+  x.fillStyle = near ? '#f2f2f2' : '#9c9c9c'; x.fillRect(-R * 0.3, -R * 0.42, R * 0.9, R * 0.06);
+  x.fillStyle = near ? '#2747c9' : '#1b2f7a'; x.fillRect(-R * 0.3, -R * 0.36, R * 0.9, R * 0.12);
+  x.fillStyle = near ? '#f2f2f2' : '#9c9c9c'; x.fillRect(-R * 0.3, -R * 0.24, R * 0.9, R * 0.05);
   x.restore();
+  // primaries
+  x.strokeStyle = near ? 'rgba(40,34,28,.75)' : 'rgba(20,18,15,.7)'; x.lineWidth = Math.max(1, R * 0.025);
+  for (let i = 0; i < 6; i++) { const f = i / 6; x.beginPath(); x.moveTo(R * (0.05 + f * 0.3), -R * (0.55 + f * 0.1)); x.lineTo(R * (0.2 + f * 0.14), -R * (1.15 - f * 0.25)); x.stroke(); }
+}
+function drawMallard(x, d, W, H, now) {
+  const R = d.r * H * 1.05, cx = d.x * W, cy = d.y * H, dir = d.vx >= 0 ? 1 : -1, dead = d.state === 'hit';
+  const flap = dead ? 0.15 : Math.sin(d.flap);
+  x.save(); x.translate(cx, cy);
+  if (dead) x.rotate((now - d.hitAt > 450 ? Math.min(1, (now - d.hitAt - 450) / 400) * Math.PI * 0.9 : 0.25) * dir);
+  else x.rotate(Math.max(-0.35, Math.min(0.35, d.vy / (Math.abs(d.vx) + 0.05) * 0.25)) * dir);
+  x.scale(dir, 1);
+  // far wing, behind the body
+  x.save(); x.translate(R * 0.05, -R * 0.22); x.scale(1, Math.sin(d.flap + 0.25) * 0.95); wingPath(x, R, false); x.restore();
+  // tail
+  x.fillStyle = '#1c1c1f'; x.beginPath(); x.moveTo(-R * 0.82, -R * 0.12); x.lineTo(-R * 1.2, -R * 0.02); x.lineTo(-R * 0.86, R * 0.16); x.fill();
+  x.strokeStyle = '#111'; x.lineWidth = R * 0.05; x.beginPath(); x.moveTo(-R * 0.9, -R * 0.1); x.quadraticCurveTo(-R * 1.0, -R * 0.32, -R * 0.82, -R * 0.3); x.stroke();
+  x.fillStyle = '#d9d6cf'; x.beginPath(); x.moveTo(-R * 0.9, R * 0.0); x.lineTo(-R * 1.18, R * 0.04); x.lineTo(-R * 0.92, R * 0.12); x.fill();
+  // body: pale grey flanks, darker back, moon-lit rim
+  let g = x.createLinearGradient(0, -R * 0.45, 0, R * 0.45);
+  g.addColorStop(0, '#6f6a63'); g.addColorStop(0.35, '#b9b5ad'); g.addColorStop(1, '#8a867f');
+  x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, R * 0.92, R * 0.42, -0.06, 0, 7); x.fill();
+  // fine vermiculation on the flank
+  x.strokeStyle = 'rgba(60,55,50,.18)'; x.lineWidth = Math.max(1, R * 0.012);
+  for (let i = -5; i <= 5; i++) { x.beginPath(); x.moveTo(i * R * 0.13 - R * 0.05, -R * 0.05); x.quadraticCurveTo(i * R * 0.13, R * 0.12, i * R * 0.13 + R * 0.05, R * 0.3); x.stroke(); }
+  // chestnut breast
+  g = x.createRadialGradient(R * 0.55, R * 0.0, R * 0.05, R * 0.5, R * 0.05, R * 0.45);
+  g.addColorStop(0, '#8e4a2a'); g.addColorStop(1, '#4e2414');
+  x.fillStyle = g; x.beginPath(); x.ellipse(R * 0.55, R * 0.02, R * 0.4, R * 0.36, 0.3, 0, 7); x.fill();
+  // rump and back
+  x.fillStyle = 'rgba(40,36,34,.85)'; x.beginPath(); x.ellipse(-R * 0.62, -R * 0.12, R * 0.3, R * 0.18, 0.1, 0, 7); x.fill();
+  // feet tucked back
+  x.fillStyle = '#e07a26'; x.beginPath(); x.ellipse(-R * 0.4, R * 0.42, R * 0.16, R * 0.05, 0.3, 0, 7); x.fill();
+  // neck and white ring
+  x.fillStyle = '#1f6b3a'; x.beginPath(); x.moveTo(R * 0.62, -R * 0.2); x.quadraticCurveTo(R * 0.86, -R * 0.42, R * 1.02, -R * 0.62); x.lineTo(R * 1.18, -R * 0.48); x.quadraticCurveTo(R * 0.98, -R * 0.3, R * 0.86, -R * 0.06); x.fill();
+  x.strokeStyle = '#f4f4f0'; x.lineWidth = R * 0.06; x.beginPath(); x.moveTo(R * 0.72, -R * 0.24); x.lineTo(R * 0.9, -R * 0.1); x.stroke();
+  // iridescent green head
+  g = x.createRadialGradient(R * 1.14, -R * 0.68, R * 0.02, R * 1.16, -R * 0.6, R * 0.3);
+  g.addColorStop(0, '#7ef0a0'); g.addColorStop(0.35, '#2fa458'); g.addColorStop(0.8, '#11542e'); g.addColorStop(1, '#0a3320');
+  x.fillStyle = g; x.beginPath(); x.ellipse(R * 1.16, -R * 0.6, R * 0.27, R * 0.21, -0.25, 0, 7); x.fill();
+  // bill
+  x.fillStyle = '#e0bf35'; x.beginPath(); x.moveTo(R * 1.38, -R * 0.62); x.quadraticCurveTo(R * 1.62, -R * 0.62, R * 1.74, -R * 0.52); x.quadraticCurveTo(R * 1.6, -R * 0.47, R * 1.38, -R * 0.5); x.fill();
+  x.fillStyle = '#2a2410'; x.beginPath(); x.arc(R * 1.72, -R * 0.53, R * 0.03, 0, 7); x.fill();
+  // eye
+  if (dead) { x.strokeStyle = '#111'; x.lineWidth = R * 0.035; x.beginPath(); x.moveTo(R * 1.17, -R * 0.7); x.lineTo(R * 1.27, -R * 0.6); x.moveTo(R * 1.27, -R * 0.7); x.lineTo(R * 1.17, -R * 0.6); x.stroke(); }
+  else { x.fillStyle = '#0a0a0a'; x.beginPath(); x.arc(R * 1.22, -R * 0.65, R * 0.04, 0, 7); x.fill(); x.fillStyle = 'rgba(255,255,255,.8)'; x.beginPath(); x.arc(R * 1.235, -R * 0.665, R * 0.013, 0, 7); x.fill(); }
+  // moonlight on the upper edge
+  x.strokeStyle = 'rgba(210,220,255,.35)'; x.lineWidth = Math.max(1, R * 0.03);
+  x.beginPath(); x.ellipse(0, 0, R * 0.92, R * 0.42, -0.06, Math.PI * 1.15, Math.PI * 1.85); x.stroke();
+  // near wing, in front of the body
+  x.save(); x.translate(R * 0.08, -R * 0.2); x.scale(1, flap); wingPath(x, R, true); x.restore();
+  x.restore();
+}
+function burstFeathers(d, W, H) {
+  for (let i = 0; i < 16; i++) feathers.push({x: d.x * W, y: d.y * H, vx: (Math.random() - 0.5) * H * 0.5, vy: -Math.random() * H * 0.35, r: Math.random() * 7, vr: (Math.random() - 0.5) * 8, s: d.r * H * (0.12 + Math.random() * 0.1), c: ['#b9b5ad', '#8a867f', '#2fa458', '#8e4a2a', '#f2f2f2'][i % 5], t: performance.now()});
+}
+function drawFeathers(x, H, now, dt) {
+  feathers = feathers.filter(f => now - f.t < 1800);
+  feathers.forEach(f => {
+    f.vy += H * 0.25 * dt; f.vx *= 0.98; f.vy *= 0.97; f.x += f.vx * dt; f.y += f.vy * dt; f.r += f.vr * dt;
+    x.save(); x.translate(f.x, f.y); x.rotate(f.r); x.globalAlpha = 1 - (now - f.t) / 1800;
+    x.fillStyle = f.c; x.beginPath(); x.ellipse(0, 0, f.s, f.s * 0.3, 0, 0, 7); x.fill();
+    x.strokeStyle = 'rgba(255,255,255,.4)'; x.lineWidth = 1; x.beginPath(); x.moveTo(-f.s, 0); x.lineTo(f.s, 0); x.stroke();
+    x.restore();
+  });
+  x.globalAlpha = 1;
+}
+function drawSplashes(x, W, H, now) {
+  splashes = splashes.filter(s => now - s.t < 1500);
+  splashes.forEach(s => {
+    const a = (now - s.t) / 1500;
+    for (let k = 0; k < 3; k++) { const aa = Math.max(0, a - k * 0.12); x.strokeStyle = 'rgba(200,210,255,' + (0.5 * (1 - aa)) + ')'; x.lineWidth = 2;
+      x.beginPath(); x.ellipse(s.x * W, s.y * H, aa * H * 0.12, aa * H * 0.025, 0, 0, 7); x.stroke(); }
+    if (a < 0.35) for (let k = 0; k < 8; k++) { const ang = Math.PI + (k / 7) * Math.PI, rr = a * H * 0.25; x.fillStyle = 'rgba(210,220,255,' + (0.7 - a * 2) + ')';
+      x.beginPath(); x.arc(s.x * W + Math.cos(ang) * rr * 0.6, s.y * H + Math.sin(ang) * rr * 0.9 + a * a * H * 0.6, H * 0.005, 0, 7); x.fill(); }
+  });
+}
+function shell(x, px, py, h, full) {
+  const w = h * 0.36;
+  let g = x.createLinearGradient(px, 0, px + w, 0);
+  g.addColorStop(0, full ? '#8e1515' : '#2a2a2e'); g.addColorStop(0.45, full ? '#e33b2e' : '#3a3a40'); g.addColorStop(1, full ? '#7a1010' : '#26262a');
+  x.fillStyle = g; x.beginPath(); x.roundRect(px, py, w, h * 0.72, [w * 0.25, w * 0.25, 0, 0]); x.fill();
+  g = x.createLinearGradient(px, 0, px + w, 0);
+  g.addColorStop(0, full ? '#8a6a20' : '#2e2e32'); g.addColorStop(0.45, full ? '#f1cf6a' : '#45454b'); g.addColorStop(1, full ? '#7a5a16' : '#2a2a2e');
+  x.fillStyle = g; x.fillRect(px, py + h * 0.72, w, h * 0.28);
+  x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(px, py + h * 0.72, w, h * 0.03);
+}
+function hud(x, W, H, now) {
+  const pad = H * 0.022, ph = H * 0.085, py = H - ph - pad;
+  x.fillStyle = 'rgba(4,6,14,.62)'; x.strokeStyle = 'rgba(255,255,255,.08)'; x.lineWidth = 1;
+  // ammo
+  x.beginPath(); x.roundRect(W - pad - H * 0.24, py, H * 0.24, ph, H * 0.015); x.fill(); x.stroke();
+  for (let i = 0; i < 5; i++) shell(x, W - pad - H * 0.225 + i * H * 0.044, py + ph * 0.14, ph * 0.72, i < G.ammo);
+  // ducks of this round
+  const n = 10, dw = H * 0.032, bw = n * dw + pad * 2;
+  x.fillStyle = 'rgba(4,6,14,.62)'; x.beginPath(); x.roundRect(W / 2 - bw / 2, py, bw, ph, H * 0.015); x.fill(); x.stroke();
+  const done = 10 - G.ducksLeft - (G.duck ? 1 : 0);
+  for (let i = 0; i < n; i++) {
+    const r = G.roundRes[i], cx = W / 2 - bw / 2 + pad + dw * (i + 0.5), cy = py + ph * 0.42;
+    x.fillStyle = r === 'hit' ? '#ff5a4a' : r === 'away' ? 'rgba(255,255,255,.18)' : (i === done && G.duck ? '#ffd84a' : 'rgba(255,255,255,.55)');
+    x.beginPath(); x.ellipse(cx, cy, dw * 0.32, dw * 0.2, 0, 0, 7); x.fill(); x.beginPath(); x.arc(cx + dw * 0.26, cy - dw * 0.16, dw * 0.13, 0, 7); x.fill();
+  }
+  x.fillStyle = 'rgba(238,242,248,.7)'; x.font = '700 ' + (H * 0.022) + 'px system-ui'; x.textAlign = 'center'; x.fillText('סיבוב ' + G.round, W / 2, py + ph * 0.9);
+  // score
+  x.fillStyle = 'rgba(4,6,14,.62)'; x.beginPath(); x.roundRect(pad, py, H * 0.3, ph, H * 0.015); x.fill(); x.stroke();
+  x.textAlign = 'center'; x.fillStyle = 'rgba(238,242,248,.6)'; x.font = '700 ' + (H * 0.02) + 'px system-ui'; x.fillText('ניקוד', pad + H * 0.15, py + ph * 0.36);
+  x.fillStyle = '#ffd84a'; x.font = '800 ' + (H * 0.04) + 'px system-ui'; x.fillText(String(G.score).padStart(6, '0'), pad + H * 0.15, py + ph * 0.82);
+  if (G.ammo === 0) { x.fillStyle = '#ff5a4a'; x.font = '800 ' + (H * 0.026) + 'px system-ui'; x.textAlign = 'center'; x.fillText('דרוך וירה כדי לטעון', W - pad - H * 0.12, py - H * 0.015); }
+  if (G.msg && now - G.msgAt < 1700) {
+    const a = Math.min(1, (1700 - (now - G.msgAt)) / 300);
+    x.globalAlpha = a; x.font = '900 ' + (H * 0.07) + 'px system-ui'; x.textAlign = 'center';
+    x.fillStyle = 'rgba(0,0,0,.5)'; x.fillText(G.msg, W / 2 + 3, H * 0.15 + 3); x.fillStyle = '#fff'; x.fillText(G.msg, W / 2, H * 0.15); x.globalAlpha = 1;
+  }
 }
 function frame(now) {
   if (!G.on) return;
@@ -226,28 +430,21 @@ function frame(now) {
     requestAnimationFrame(frame); return;
   }
   step(dt, now);
-  // night sky, dark so only the ducks are bright
-  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#060a18'); g.addColorStop(0.75, '#0b1430'); g.addColorStop(1, '#0a1a22');
-  x.fillStyle = g; x.fillRect(0, 0, W, H);
-  x.fillStyle = 'rgba(200,210,255,.35)'; stars.forEach(s => { x.fillRect(s[0] * W, s[1] * H, 2 * k, 2 * k); });
-  x.fillStyle = 'rgba(190,200,230,.18)'; x.beginPath(); x.arc(W * 0.85, H * 0.16, H * 0.05, 0, 7); x.fill();
-  // lake and reeds
-  x.fillStyle = '#081620'; x.fillRect(0, H * 0.84, W, H * 0.16);
-  x.fillStyle = '#0c1f16'; for (let i = 0; i < 40; i++) { const rx = (i / 40) * W + (i % 3) * 7 * k, rh = H * (0.06 + ((i * 37) % 10) / 100); x.fillRect(rx, H * 0.86 - rh, 4 * k, rh); }
-  if (G.duck) drawDuck(x, G.duck, W, H, now);
-  G.fx = G.fx.filter(f => now - f.t < 900);
-  G.fx.forEach(f => { const a = 1 - (now - f.t) / 900; x.globalAlpha = a; x.fillStyle = '#fff'; x.font = '800 ' + (H * 0.04) + 'px system-ui'; x.textAlign = 'center'; x.fillText('+' + f.pts, f.x * W, f.y * H - H * 0.08 - (1 - a) * H * 0.05); x.globalAlpha = 1; });
-  // HUD: score, round, ammo shells
-  x.textAlign = 'start'; x.fillStyle = 'rgba(238,242,248,.85)'; x.font = '800 ' + (H * 0.035) + 'px system-ui';
-  x.fillText('ניקוד ' + G.score, W * 0.03, H * 0.96);
-  x.textAlign = 'center'; x.fillText('סיבוב ' + G.round + ' · נשארו ' + (G.ducksLeft + (G.duck ? 1 : 0)) + ' ברווזים', W * 0.5, H * 0.96);
-  for (let i = 0; i < 5; i++) { x.fillStyle = i < G.ammo ? '#ff4f4f' : 'rgba(255,255,255,.12)'; x.fillRect(W * 0.95 - i * H * 0.03, H * 0.915, H * 0.018, H * 0.05); }
-  if (G.ammo === 0) { x.fillStyle = '#ff4f4f'; x.font = '800 ' + (H * 0.03) + 'px system-ui'; x.textAlign = 'center'; x.fillText('טען: דרוך וירה', W * 0.88, H * 0.89); }
-  if (G.msg && now - G.msgAt < 1600) { x.fillStyle = '#fff'; x.font = '800 ' + (H * 0.055) + 'px system-ui'; x.textAlign = 'center'; x.fillText(G.msg, W / 2, H * 0.12); }
+  if (!BG || BGW !== W || BGH !== H) { BG = buildBG(W, H); BGW = W; BGH = H; }
+  x.drawImage(BG, 0, 0);
+  drawWater(x, W, H, now);
+  drawSplashes(x, W, H, now);
+  if (G.duck) drawMallard(x, G.duck, W, H, now);
+  drawFeathers(x, H, now, dt);
+  drawCattails(x, W, H, now);
+  G.fx = G.fx.filter(f => now - f.t < 1000);
+  G.fx.forEach(f => { const a = 1 - (now - f.t) / 1000; x.globalAlpha = a; x.font = '900 ' + (H * 0.045) + 'px system-ui'; x.textAlign = 'center';
+    x.fillStyle = 'rgba(0,0,0,.5)'; x.fillText('+' + f.pts, f.x * W + 2, f.y * H - H * 0.09 - (1 - a) * H * 0.06 + 2); x.fillStyle = '#ffd84a'; x.fillText('+' + f.pts, f.x * W, f.y * H - H * 0.09 - (1 - a) * H * 0.06); x.globalAlpha = 1; });
+  hud(x, W, H, now);
   requestAnimationFrame(frame);
 }
 function play() {
-  Object.assign(G, {on: true, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: 'מוכנים?', msgAt: performance.now(), pause: performance.now() + 1500, ref: null, lastT: 0});
+  Object.assign(G, {on: true, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: 'מוכנים?', msgAt: performance.now(), pause: performance.now() + 1500, ref: null, lastT: 0, roundRes: [], idx: 0}); feathers = []; splashes = [];
   $('game').classList.add('on'); document.documentElement.requestFullscreen().catch(() => {});
   try { AC = AC || new AudioContext(); AC.resume(); } catch (e) {}
   tele('ducks start, trigger mode ' + $('trig').checked + ', thr ' + $('thr').value + ', screen ' + innerWidth + 'x' + innerHeight);
@@ -257,7 +454,10 @@ function stop() { if (G.on) tele('ducks stop: hits ' + G.hits + ' shots ' + G.sh
 document.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); if (e.key === 'r' && G.on) { G.ammo = 5; sfx.reload(); } });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && G.on) stop(); });
 $('bt').onclick = connect;
+if (DEMO) { $('play').disabled = false; $('st').textContent = 'הדגמה: לחיצה בעכבר = ירייה'; }
+$('c').addEventListener('pointerdown', e => { if (!DEMO) return; const r = $('c').getBoundingClientRect(); G.click = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; fire(); });
 $('play').onclick = play;
+if (DEMO && /auto/.test(location.search)) { play(); G.pause = 0; G.msg = ''; }
 }
 </script>
 </body>
