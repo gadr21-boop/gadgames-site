@@ -648,12 +648,12 @@ function aimLoop() {
     if (aim.boom && now - aim.boom.t < 500) { const a = (now - aim.boom.t) / 500; x.globalAlpha = 1 - a; ring(aim.boom.x * w, aim.boom.y * h, aim.boom.r * h * (1 + a * 2), '#ffb020', 8); x.globalAlpha = 1; }
     aim.marks.forEach(m => { x.fillStyle = m.hit ? 'rgba(61,220,132,.9)' : 'rgba(154,166,184,.7)'; x.beginPath(); x.arc(m.x * w, m.y * h, 6 * k, 0, 7); x.fill(); });
     txt = aim.ready ? 'פגיעות ' + aim.hits + '  ·  החטאות ' + aim.miss : 'הורד את הרובה וכוון אל המסך';
-    sub = 'כל בום = ירייה. הכוונת זזה הצידה? כוון למרכז המסך והחזק את ההדק שנייה, בלי לדרוך. יציאה: Esc';
-    // re-centre: trigger held 1 s without a shot = the gun points at the screen centre now
+    sub = 'כל בום = ירייה. הכוונת לא על המטרה? כוון את הקנה למרכז המטרה והחזק את ההדק שנייה, בלי לדרוך. יציאה: Esc';
+    // re-centre: trigger held 1 s without a shot = the barrel points at the target's centre now
     const hold = gun.trig && gun.trigAt && aim.shotAt < gun.trigAt && (aim.recAt || 0) < gun.trigAt ? now - gun.trigAt : 0;
-    if (hold > 250) { ring(w / 2, h / 2, h * 0.05 * (1 - Math.min(1, hold / 1000)) + 6 * k, '#7fb0ff', 4); txt = 'ממשיך להחזיק… כוון למרכז המסך'; }
-    if (hold >= 1000) { aim.ox += 0.5 - fx; aim.oy += 0.5 - fy; aim.recAt = now; aim.sx = 0.5; aim.sy = 0.5; teleLine('recenter by ' + (0.5 - fx).toFixed(3) + ',' + (0.5 - fy).toFixed(3)); }
-    if (aim.recAt && now - aim.recAt < 1200) sub = 'הכוונת אופסה למרכז';
+    if (hold > 250) { ring(tx, ty, tr * 1.6 * (1 - Math.min(1, hold / 1000)) + 6 * k, '#7fb0ff', 4); txt = 'ממשיך להחזיק… כוון למרכז המטרה'; }
+    if (hold >= 1000) { aim.ox += T.x - fx; aim.oy += T.y - fy; aim.recAt = now; aim.sx = T.x; aim.sy = T.y; teleLine('recenter by ' + (T.x - fx).toFixed(3) + ',' + (T.y - fy).toFixed(3)); }
+    if (aim.recAt && now - aim.recAt < 1200) sub = 'הכוונת אופסה למרכז המטרה';
     if (aim.clickAt > aim.shotAt && now - aim.clickAt > 250 && now - aim.clickAt < 1200) sub = 'קליק: הרובה לא היה דרוך';
     aim.sx = aim.sx == null || !aim.ready ? fx : aim.sx + 0.5 * (fx - aim.sx); aim.sy = aim.sy == null || !aim.ready ? fy : aim.sy + 0.5 * (fy - aim.sy);
     aim.hist.push([now, aim.sx, aim.sy]); while (aim.hist.length && now - aim.hist[0][0] > 400) aim.hist.shift();   // hits use exactly what is drawn
