@@ -368,7 +368,7 @@ function loop() {
     $('r3').textContent = Math.round(r3 * 100) + '%'; $('b3').style.width = (r3 * 100) + '%';
     $('r1').textContent = Math.round(r1 * 100) + '%'; $('b1').style.width = (r1 * 100) + '%';
     $('fps').textContent = fps.toFixed(0) + ' · ' + procMs.toFixed(1) + 'ms';
-    $('big').textContent = calibrating ? 'מכייל…' : (g.length === 3 ? 'רובה 1 ✓' + (dist ? '  ' + dist.m.toFixed(2) + ' m' : '') : (g.length ? 'רובה 1: ' + g.length + '/3 (הנוריות מתמזגות, להוריד חשיפה)' : 'מחפש את הרובה…'));
+    $('big').textContent = calibrating ? 'מכייל…' : (g.length === 3 ? 'רובה 1 ✓' + (dist ? '  ' + dist.m.toFixed(2) + ' m' : '') : (g.length ? 'רובה 1 ✓ (מרחוק הנוריות נראות כנקודה אחת, וזה בסדר)' : 'מחפש את הרובה…'));
   }
   requestAnimationFrame(loop);
 }
