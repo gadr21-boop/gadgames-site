@@ -28,7 +28,7 @@ input[type=number]{width:90px;font:inherit;background:#070b16;color:var(--ink);b
 <body>
 <main>
 <h1>ברווזי <b>לילה</b></h1>
-<p>ברווזים זוהרים עפים מעל האגם בלילה. יורים עם הרובה, 5 יריות במחסנית. כדי לטעון: מכוונים את הרובה לרצפה לרגע.</p>
+<p>ברווזים זוהרים עפים מעל האגם בלילה. יורים בלחיצה על ההדק, 5 יריות במחסנית. כדי לטעון: דורכים ויורים (בום), או מכוונים את הרובה לרצפה לרגע.</p>
 <div class="box">
 <button class="go" id="bt">1. חבר רובה</button>
 <div class="stat"><span>רובה</span><span id="st">לא מחובר</span></div>
@@ -87,7 +87,7 @@ function packet(v) {
   if (v.byteLength >= 19) { gun.ldr = v.getUint16(17, true); ldrH.push([t, gun.ldr]); while (ldrH.length && t - ldrH[0][0] > 3000) ldrH.shift(); }
   if (trig && !gun.trig && $('trig').checked) fire();
   gun.trig = trig;
-  if (gun.shots === null) gun.shots = shots; else if (shots !== gun.shots) { gun.shots = shots; if (!$('trig').checked) fire(); }
+  if (gun.shots === null) gun.shots = shots; else if (shots !== gun.shots) { gun.shots = shots; if (!$('trig').checked) fire(); else boomReload(t); }
   if ((++pk & 7) === 0 && gun.ldr != null) $('lv').textContent = gun.ldr + ' mV';
   reloadCheck(t);
 }
@@ -133,12 +133,18 @@ function spawn() {
 }
 function fire() {
   if (!G.on || G.fl || G.pause > performance.now()) return;
-  if (G.ammo <= 0) { sfx.empty(); flashMsg('המחסנית ריקה: כוון את הרובה לרצפה כדי לטעון'); return; }
+  if (G.ammo <= 0) { sfx.empty(); flashMsg('המחסנית ריקה: דרוך וירה כדי לטעון'); return; }
   G.ammo--; G.shots++; sfx.shot();
   const a = gun.a, n = Math.hypot(...a) || 1, u = a.map(v => v / n);
   G.ref = G.ref ? G.ref.map((v, i) => v * 0.7 + u[i] * 0.3) : u;   // how the gun is held while aiming at the screen
   const d = G.duck;
   G.fl = {t0: performance.now(), d: d && d.state === 'fly' ? {x: d.x, y: d.y, r: d.r, size: d.size} : null, ammoLeft: G.ammo};
+}
+// trigger mode: a real boom (cocked, then fired) reloads. The trigger press that released it already started a shot: cancel that shot.
+function boomReload(t) {
+  if (!G.on) return;
+  if (G.fl && t - G.fl.t0 < 300) { G.fl = null; G.shots--; }
+  G.ammo = 5; G.downSince = 0; sfx.reload(); flashMsg('נטען! 5 יריות'); tele('reload by boom');
 }
 function reloadCheck(t) {
   if (!G.on || !G.ref || G.ammo >= 5) { G.downSince = 0; return; }
@@ -236,7 +242,7 @@ function frame(now) {
   x.fillText('ניקוד ' + G.score, W * 0.03, H * 0.96);
   x.textAlign = 'center'; x.fillText('סיבוב ' + G.round + ' · נשארו ' + (G.ducksLeft + (G.duck ? 1 : 0)) + ' ברווזים', W * 0.5, H * 0.96);
   for (let i = 0; i < 5; i++) { x.fillStyle = i < G.ammo ? '#ff4f4f' : 'rgba(255,255,255,.12)'; x.fillRect(W * 0.95 - i * H * 0.03, H * 0.915, H * 0.018, H * 0.05); }
-  if (G.ammo === 0) { x.fillStyle = '#ff4f4f'; x.font = '800 ' + (H * 0.03) + 'px system-ui'; x.textAlign = 'center'; x.fillText('טען: כוון לרצפה', W * 0.88, H * 0.89); }
+  if (G.ammo === 0) { x.fillStyle = '#ff4f4f'; x.font = '800 ' + (H * 0.03) + 'px system-ui'; x.textAlign = 'center'; x.fillText('טען: דרוך וירה', W * 0.88, H * 0.89); }
   if (G.msg && now - G.msgAt < 1600) { x.fillStyle = '#fff'; x.font = '800 ' + (H * 0.055) + 'px system-ui'; x.textAlign = 'center'; x.fillText(G.msg, W / 2, H * 0.12); }
   requestAnimationFrame(frame);
 }
