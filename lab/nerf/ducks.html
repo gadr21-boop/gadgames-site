@@ -20,6 +20,7 @@ button:disabled{opacity:.45;cursor:default}
 .num{font-variant-numeric:tabular-nums;direction:ltr}
 label{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--muted)}
 input[type=number]{width:90px;font:inherit;background:#070b16;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
+.lv{display:grid;gap:10px}.lv button{display:grid;gap:2px;padding:10px}.lv small{font-weight:500;font-size:14px;opacity:.8}.lv small.best{font-weight:800;opacity:1}
 #game{position:fixed;inset:0;background:#050912;display:none;cursor:none}
 #game.on{display:block}
 #game canvas{position:absolute;inset:0;width:100%;height:100%}
@@ -28,14 +29,19 @@ input[type=number]{width:90px;font:inherit;background:#070b16;color:var(--ink);b
 <body>
 <main>
 <h1>ברווזי <b>לילה</b></h1>
-<p>ברווזים זוהרים עפים מעל האגם בלילה. יורים בלחיצה על ההדק, 5 יריות במחסנית. כדי לטעון: דורכים ויורים (בום), או מכוונים את הרובה לרצפה לרגע.</p>
+<p>ברווזים עפים מעל האגם בלילה. יורים בלחיצה על ההדק, 5 יריות במחסנית. כדי לטעון: דורכים ויורים (בום). כל ברווז שבורח מוריד לב. כמה פגיעות ברצף מכפילות את הניקוד. ברווז זהב שווה 1000, וברווז עם בלון לב מחזיר לב.</p>
 <div class="box">
 <button class="go" id="bt">1. חבר רובה</button>
 <div class="stat"><span>רובה</span><span id="st">לא מחובר</span></div>
 <div class="stat"><span>אור בקנה</span><span class="num" id="lv">–</span></div>
 </div>
 <div class="box">
-<button class="go" id="play" disabled>2. התחל משחק</button>
+<div style="font-weight:700">2. בחר רמה</div>
+<div class="lv">
+<button class="go pl" data-d="easy" disabled>קל<small>5 לבבות · ברווזים גדולים ואיטיים</small><small class="best" id="b-easy"></small></button>
+<button class="go pl" data-d="normal" disabled>רגיל<small>3 לבבות · כל הגדלים</small><small class="best" id="b-normal"></small></button>
+<button class="go pl" data-d="hard" disabled>קשה<small>3 לבבות · קטנים ומהירים</small><small class="best" id="b-hard"></small></button>
+</div>
 <label>ירייה בלחיצה על ההדק, בלי לדרוך <input type="checkbox" id="trig" checked></label>
 <label>סף אור לפגיעה (mV) <input type="number" id="thr" value="35" step="5" min="10"></label>
 <p style="font-size:14px">בטלוויזיה: בהירות על המקסימום, החדר חשוך ככל האפשר. בסוף המשחק לסגור את הדף, כדי שהנתונים יגיעו ל־Claude.</p>
@@ -74,7 +80,7 @@ async function link() {
   ch.addEventListener('characteristicvaluechanged', e => packet(e.target.value));
   await ch.startNotifications();
   try { telCh = await svc.getCharacteristic(TEL); } catch (e) { telCh = null; }
-  gun.on = true; gun.shots = null; $('st').textContent = 'מחובר ✓'; $('play').disabled = false;
+  gun.on = true; gun.shots = null; $('st').textContent = 'מחובר ✓'; document.querySelectorAll('.pl').forEach(b => b.disabled = false);
 }
 function lost() {
   gun.on = false; $('st').textContent = 'התנתק, מתחבר מחדש…';
@@ -119,36 +125,52 @@ const sfx = {
   empty: () => tone(320, 300, 0.05, 'square', 0.12),
   reload: () => { tone(500, 700, 0.06, 'square', 0.15); setTimeout(() => tone(700, 1000, 0.08, 'square', 0.15), 90); },
   away: () => tone(600, 200, 0.5, 'sawtooth', 0.12),
+  lose: () => { tone(400, 300, 0.15, 'sawtooth', 0.15); setTimeout(() => tone(300, 150, 0.35, 'sawtooth', 0.15), 160); },
+  life: () => [660, 880, 1320].forEach((f, i) => setTimeout(() => tone(f, f * 1.05, 0.12, 'triangle', 0.25), i * 90)),
+  gold: () => [1320, 1760, 2093, 2637].forEach((f, i) => setTimeout(() => tone(f, f, 0.15, 'sine', 0.22), i * 70)),
+  combo: n => tone(700 + n * 120, 900 + n * 150, 0.12, 'triangle', 0.2),
+  over: () => [523, 440, 349, 262].forEach((f, i) => setTimeout(() => tone(f, f * 0.98, 0.3, 'triangle', 0.25), i * 260)),
+  record: () => [523, 659, 784, 1047, 1319].forEach((f, i) => setTimeout(() => tone(f, f, 0.18, 'square', 0.12), i * 110)),
   honk: () => { tone(420, 380, 0.09, 'sawtooth', 0.08); setTimeout(() => tone(400, 360, 0.09, 'sawtooth', 0.08), 120); }
 };
 
 // ---------- game ----------
 const SIZES = [{n: 'גדול', r: 0.095, pts: 100, sp: 0.20}, {n: 'בינוני', r: 0.07, pts: 200, sp: 0.26}, {n: 'קטן', r: 0.05, pts: 400, sp: 0.32}];
-const G = {roundRes: [], idx: 0, on: false, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: '', msgAt: 0, pause: 0, ref: null, downSince: 0, lastT: 0};
+const DIFF = {
+  easy:   {n: 'קל',   lives: 5, sp: 0.7,  sizes: [0, 0, 1], life: 9000, box: 3.0, up: 0.07},
+  normal: {n: 'רגיל', lives: 3, sp: 1.0,  sizes: [0, 1, 2], life: 7000, box: 2.4, up: 0.12},
+  hard:   {n: 'קשה',  lives: 3, sp: 1.35, sizes: [1, 2, 2], life: 5200, box: 2.1, up: 0.15}
+};
+const GOLD = {n: 'זהב', r: 0.055, pts: 1000, sp: 0.42};
+const G = {dk: 'normal', D: DIFF.normal, lives: 3, streak: 0, best: 0, over: false, overAt: 0, newRec: false, roundRes: [], idx: 0, on: false, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: '', msgAt: 0, pause: 0, ref: null, downSince: 0, lastT: 0};
 function spawn() {
-  const s = SIZES[Math.floor(Math.random() * SIZES.length)];
-  const fromLeft = Math.random() < 0.5, sp = s.sp * (1 + (G.round - 1) * 0.12);
+  const D = G.D, roll = Math.random();
+  let kind = 'duck', s = SIZES[D.sizes[Math.floor(Math.random() * D.sizes.length)]];
+  if (G.round >= 2 && roll < 0.09) { kind = 'gold'; s = GOLD; }
+  else if (G.lives < D.lives && roll < 0.2) { kind = 'heart'; s = SIZES[Math.min(1, D.sizes[0] + 1)]; }
+  const fromLeft = Math.random() < 0.5, sp = s.sp * D.sp * (1 + (G.round - 1) * D.up);
   const ang = (fromLeft ? -1 : 1) * (0.35 + Math.random() * 0.5);
-  G.duck = {x: fromLeft ? 0.12 : 0.88, y: 0.68, vx: (fromLeft ? 1 : -1) * Math.abs(Math.sin(ang)) * sp, vy: -Math.cos(ang) * sp, r: s.r, size: s, born: performance.now(), life: 7000 - Math.min(3000, (G.round - 1) * 400), state: 'fly', flap: 0, turnAt: performance.now() + 900 + Math.random() * 1200};
-  sfx.honk();
+  G.duck = {x: fromLeft ? 0.12 : 0.88, y: 0.68, vx: (fromLeft ? 1 : -1) * Math.abs(Math.sin(ang)) * sp, vy: -Math.cos(ang) * sp, r: s.r, size: s, born: performance.now(), kind, life: (D.life - Math.min(D.life * 0.4, (G.round - 1) * 350)) * (kind === 'gold' ? 0.7 : 1), state: 'fly', flap: 0, turnAt: performance.now() + 900 + Math.random() * 1200};
+  sfx.honk(); if (kind === 'gold') { flashMsg('ברווז זהב! 1000'); sfx.gold(); } if (kind === 'heart') flashMsg('ברווז עם לב!');
 }
 function fire() {
+  if (G.on && G.over) { if (performance.now() - G.overAt > 2000) play(G.dk); return; }
   if (!G.on || G.fl || G.pause > performance.now()) return;
   if (G.ammo <= 0) { sfx.empty(); flashMsg('המחסנית ריקה: דרוך וירה כדי לטעון'); return; }
   G.ammo--; G.shots++; sfx.shot();
   const a = gun.a, n = Math.hypot(...a) || 1, u = a.map(v => v / n);
   G.ref = G.ref ? G.ref.map((v, i) => v * 0.7 + u[i] * 0.3) : u;   // how the gun is held while aiming at the screen
   const d = G.duck;
-  G.fl = {t0: performance.now(), d: d && d.state === 'fly' ? {x: d.x, y: d.y, r: d.r, size: d.size} : null, ammoLeft: G.ammo};
+  G.fl = {t0: performance.now(), d: d && d.state === 'fly' ? {x: d.x, y: d.y, r: d.r, size: d.size, kind: d.kind} : null, ammoLeft: G.ammo};
 }
 // trigger mode: a real boom (cocked, then fired) reloads. The trigger press that released it already started a shot: cancel that shot.
 function boomReload(t) {
-  if (!G.on) return;
+  if (!G.on || G.over) return;
   if (G.fl && t - G.fl.t0 < 300) { G.fl = null; G.shots--; }
   G.ammo = 5; G.downSince = 0; sfx.reload(); flashMsg('נטען! 5 יריות'); tele('reload by boom');
 }
 function reloadCheck(t) {
-  if (!G.on || !G.ref || G.ammo >= 5) { G.downSince = 0; return; }
+  if (!G.on || G.over || !G.ref || G.ammo >= 5) { G.downSince = 0; return; }
   const a = gun.a, n = Math.hypot(...a) || 1, dot = (a[0] * G.ref[0] + a[1] * G.ref[1] + a[2] * G.ref[2]) / n;
   if (dot < Math.cos(55 * Math.PI / 180)) {   // turned far away from the aiming pose (barrel to the floor)
     G.downSince = G.downSince || t;
@@ -161,24 +183,32 @@ function decide(F) {
   const preW = w(-90, 5), darkW = w(30, 260), peakW = w(160, 680);
   const pre = preW.length ? Math.max(...preW) : 0, dark = darkW.length ? Math.min(...darkW) : 0, peak = peakW.length ? Math.max(...peakW) : 0;
   let rise = Math.max(peak - dark, pre - dark), hit = !!F.d && rise >= +$('thr').value;
-  if (DEMO && F.d && G.click) { const H = $('c').height, W = $('c').width; hit = Math.hypot((G.click[0] - F.d.x) * W, (G.click[1] - F.d.y) * H) < F.d.r * H * 1.3; }
+  if (DEMO && F.d && G.click) { const H = $('c').height, W = $('c').width; hit = Math.hypot((G.click[0] - F.d.x) * W, (G.click[1] - F.d.y) * H) < F.d.r * H * G.D.box * 0.55; }
   if (hit && G.duck && G.duck.state === 'fly') {
-    const d = G.duck; d.state = 'hit'; d.hitAt = performance.now(); G.hits++; G.score += d.size.pts; G.roundRes[G.idx] = 'hit'; burstFeathers(d, $('c').width, $('c').height);
-    G.fx.push({x: d.x, y: d.y, t: performance.now(), pts: d.size.pts}); sfx.hit();
-  }
-  tele('shot ' + (hit ? 'HIT' : 'miss') + ' duck ' + (F.d ? F.d.size.n + ' r' + F.d.r : 'none') + ' rise ' + rise + ' pre ' + pre + ' dark ' + dark + ' peak ' + peak + ' thr ' + $('thr').value +
+    const d = G.duck; d.state = 'hit'; d.hitAt = performance.now(); G.hits++; G.streak++;
+    const mult = Math.min(4, 1 + Math.floor((G.streak - 1) / 3)), pts = d.size.pts * mult;
+    G.score += pts; G.roundRes[G.idx] = 'hit'; burstFeathers(d, $('c').width, $('c').height);
+    G.fx.push({x: d.x, y: d.y, t: performance.now(), pts, mult}); sfx.hit();
+    if (d.kind === 'gold') sfx.gold();
+    if (d.kind === 'heart') { d.popped = true; if (G.lives < G.D.lives + 2) G.lives++; setTimeout(sfx.life, 200); flashMsg('קיבלת לב!'); }
+    else if (G.streak > 1 && (G.streak - 1) % 3 === 0 && mult > 1) { flashMsg('רצף! ניקוד ×' + mult); setTimeout(() => sfx.combo(mult), 250); }
+  } else if (F.d) G.streak = 0;
+  tele('shot ' + (hit ? 'HIT' : 'miss') + ' ' + G.dk + ' duck ' + (F.d ? F.d.kind + ' ' + F.d.size.n + ' r' + F.d.r : 'none') + ' rise ' + rise + ' pre ' + pre + ' dark ' + dark + ' peak ' + peak + ' thr ' + $('thr').value +
     ' ammo ' + F.ammoLeft + ' score ' + G.score + ' trace ' + ldrH.filter(p => p[0] >= t0 - 90 && p[0] <= t0 + 700).map(p => Math.round(p[0] - t0) + ':' + p[1]).join(' '));
 }
 function step(dt, now) {
   const d = G.duck;
-  if (!d) { if (G.ducksLeft > 0 && now > G.pause) { G.idx = 10 - G.ducksLeft; G.ducksLeft--; spawn(); } else if (G.ducksLeft <= 0 && now > G.pause) endRound(now); return; }
+  if (G.over) return;
+  if (!d) { if (G.lives <= 0) { gameOver(now); return; } if (G.ducksLeft > 0 && now > G.pause) { G.idx = 10 - G.ducksLeft; G.ducksLeft--; spawn(); } else if (G.ducksLeft <= 0 && now > G.pause) endRound(now); return; }
   if (d.state === 'fly') {
     d.flap += dt * 12;
     d.x += d.vx * dt; d.y += d.vy * dt;
     if ((d.x < 0.06 && d.vx < 0) || (d.x > 0.94 && d.vx > 0)) d.vx = -d.vx;
     if ((d.y < 0.08 + d.r && d.vy < 0) || (d.y > 0.6 && d.vy > 0)) d.vy = -d.vy;
     if (now > d.turnAt) { const a = (Math.random() - 0.5) * 1.6, c = Math.cos(a), s = Math.sin(a); [d.vx, d.vy] = [d.vx * c - d.vy * s, d.vx * s + d.vy * c]; d.turnAt = now + 800 + Math.random() * 1400; }
-    if (now - d.born > d.life) { d.state = 'away'; d.vx = 0; d.vy = -0.6; G.escaped++; G.roundRes[G.idx] = 'away'; sfx.away(); flashMsg('הברווז ברח!'); tele('duck escaped ' + d.size.n); }
+    if (now - d.born > d.life) { d.state = 'away'; d.vx = 0; d.vy = -0.6; G.escaped++; G.streak = 0; G.roundRes[G.idx] = 'away';
+      if (d.kind === 'duck') { G.lives--; sfx.lose(); flashMsg(G.lives > 0 ? 'ברח! נשארו ' + G.lives + ' לבבות' : 'ברח! נגמרו הלבבות'); } else { sfx.away(); flashMsg('הוא ברח, לא נורא'); }
+      tele('duck escaped ' + d.kind + ' ' + d.size.n + ' lives ' + G.lives); }
   } else if (d.state === 'hit') {
     if (now - d.hitAt > 450) { d.vy += 1.6 * dt; d.y += d.vy * dt; }
     if (d.y > WATER + 0.02) { splashes.push({x: d.x, y: WATER + 0.03, t: now}); sfx.away(); G.duck = null; G.pause = now + 800; }
@@ -188,8 +218,16 @@ function step(dt, now) {
   }
 }
 function endRound(now) {
-  tele('round ' + G.round + ' done: hits ' + G.hits + ' shots ' + G.shots + ' escaped ' + G.escaped + ' score ' + G.score);
-  flashMsg('סיבוב ' + G.round + ' הסתיים · ' + G.hits + ' פגיעות'); G.round++; G.ducksLeft = 10; G.roundRes = []; G.pause = now + 2500;
+  tele('round ' + G.round + ' done: hits ' + G.hits + ' shots ' + G.shots + ' escaped ' + G.escaped + ' score ' + G.score + ' lives ' + G.lives);
+  const rh = G.roundRes.filter(r => r === 'hit').length;
+  if (rh === 10) { G.score += 2000; flashMsg('סיבוב מושלם! +2000'); sfx.record(); }
+  else flashMsg('סיבוב ' + (G.round + 1) + ' · מהר יותר!');
+  G.round++; G.ducksLeft = 10; G.roundRes = []; G.pause = now + 2500;
+}
+function gameOver(now) {
+  G.over = true; G.overAt = now; G.newRec = G.score > G.best;
+  if (G.newRec) { G.best = G.score; const b = saved.best || {}; b[G.dk] = G.score; save({best: b}); showBest(); setTimeout(sfx.record, 1300); }
+  sfx.over(); tele('game over ' + G.dk + ' round ' + G.round + ' hits ' + G.hits + ' shots ' + G.shots + ' score ' + G.score + (G.newRec ? ' RECORD' : ''));
 }
 // ---------- drawing ----------
 // Everything is painted here (no images): a lake at dusk under the moon, and mallard drakes.
@@ -290,6 +328,11 @@ function drawCattails(x, W, H, now) {
   });
 }
 // a mallard drake in side view; R = half the body length in pixels, dir = 1 flies right
+const PAL = {
+  duck: {body: ['#6f6a63', '#b9b5ad', '#8a867f'], breast: ['#8e4a2a', '#4e2414'], head: ['#7ef0a0', '#2fa458', '#11542e', '#0a3320'], wing: ['#8f877b', '#5e584f'], neck: '#1f6b3a'},
+  gold: {body: ['#8a6a1c', '#f6dc7a', '#b8902e'], breast: ['#f0b840', '#8a5a12'], head: ['#fff6c0', '#f4c842', '#b08214', '#6a4a08'], wing: ['#e6c25a', '#a8842c'], neck: '#c8961e'}
+};
+let P = PAL.duck;
 function wingPath(x, R, near) {
   // a long pointed wing with its feathers; drawn upward from the shoulder, then scaled by the flap
   x.beginPath();
@@ -297,7 +340,7 @@ function wingPath(x, R, near) {
   x.quadraticCurveTo(-R * 0.1, -R * 0.55, R * 0.25, -R * 1.25);
   x.quadraticCurveTo(R * 0.35, -R * 0.75, R * 0.45, -R * 0.1);
   x.closePath();
-  x.fillStyle = near ? '#8f877b' : '#5e584f'; x.fill();
+  x.fillStyle = near ? P.wing[0] : P.wing[1]; x.fill();
   // speculum: the blue patch with white edges
   x.save(); x.clip();
   x.fillStyle = near ? '#f2f2f2' : '#9c9c9c'; x.fillRect(-R * 0.3, -R * 0.42, R * 0.9, R * 0.06);
@@ -311,6 +354,19 @@ function wingPath(x, R, near) {
 function drawMallard(x, d, W, H, now) {
   const R = d.r * H * 1.05, cx = d.x * W, cy = d.y * H, dir = d.vx >= 0 ? 1 : -1, dead = d.state === 'hit';
   const flap = dead ? 0.15 : Math.sin(d.flap);
+  P = d.kind === 'gold' ? PAL.gold : PAL.duck;
+  if (d.kind === 'gold') {   // warm glow and sparkles around the golden duck
+    const g0 = x.createRadialGradient(cx, cy, R * 0.3, cx, cy, R * 2.6);
+    g0.addColorStop(0, 'rgba(255,220,110,.35)'); g0.addColorStop(1, 'rgba(255,220,110,0)');
+    x.fillStyle = g0; x.beginPath(); x.arc(cx, cy, R * 2.6, 0, 7); x.fill();
+    for (let i = 0; i < 6; i++) { const a = now / 400 + i * 1.05, rr = R * (1.4 + 0.3 * Math.sin(now / 200 + i)); x.fillStyle = 'rgba(255,245,200,' + (0.5 + 0.5 * Math.sin(now / 150 + i * 2)) + ')'; x.beginPath(); x.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.7, R * 0.06, 0, 7); x.fill(); }
+  }
+  if (d.kind === 'heart' && !d.popped) {   // a heart balloon on a string
+    const sw = Math.sin(now / 350) * R * 0.25, bx = cx - (d.vx >= 0 ? 1 : -1) * R * 0.3 + sw, by = cy - R * 2.3;
+    x.strokeStyle = 'rgba(230,230,230,.7)'; x.lineWidth = Math.max(1, R * 0.03);
+    x.beginPath(); x.moveTo(cx, cy - R * 0.3); x.quadraticCurveTo(cx + sw * 0.5, cy - R * 1.2, bx, by + R * 0.5); x.stroke();
+    heartShape(x, bx, by, R * 0.55, '#ff3d5e');
+  }
   x.save(); x.translate(cx, cy);
   if (dead) x.rotate((now - d.hitAt > 450 ? Math.min(1, (now - d.hitAt - 450) / 400) * Math.PI * 0.9 : 0.25) * dir);
   else x.rotate(Math.max(-0.35, Math.min(0.35, d.vy / (Math.abs(d.vx) + 0.05) * 0.25)) * dir);
@@ -323,25 +379,25 @@ function drawMallard(x, d, W, H, now) {
   x.fillStyle = '#d9d6cf'; x.beginPath(); x.moveTo(-R * 0.9, R * 0.0); x.lineTo(-R * 1.18, R * 0.04); x.lineTo(-R * 0.92, R * 0.12); x.fill();
   // body: pale grey flanks, darker back, moon-lit rim
   let g = x.createLinearGradient(0, -R * 0.45, 0, R * 0.45);
-  g.addColorStop(0, '#6f6a63'); g.addColorStop(0.35, '#b9b5ad'); g.addColorStop(1, '#8a867f');
+  g.addColorStop(0, P.body[0]); g.addColorStop(0.35, P.body[1]); g.addColorStop(1, P.body[2]);
   x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, R * 0.92, R * 0.42, -0.06, 0, 7); x.fill();
   // fine vermiculation on the flank
   x.strokeStyle = 'rgba(60,55,50,.18)'; x.lineWidth = Math.max(1, R * 0.012);
   for (let i = -5; i <= 5; i++) { x.beginPath(); x.moveTo(i * R * 0.13 - R * 0.05, -R * 0.05); x.quadraticCurveTo(i * R * 0.13, R * 0.12, i * R * 0.13 + R * 0.05, R * 0.3); x.stroke(); }
   // chestnut breast
   g = x.createRadialGradient(R * 0.55, R * 0.0, R * 0.05, R * 0.5, R * 0.05, R * 0.45);
-  g.addColorStop(0, '#8e4a2a'); g.addColorStop(1, '#4e2414');
+  g.addColorStop(0, P.breast[0]); g.addColorStop(1, P.breast[1]);
   x.fillStyle = g; x.beginPath(); x.ellipse(R * 0.55, R * 0.02, R * 0.4, R * 0.36, 0.3, 0, 7); x.fill();
   // rump and back
   x.fillStyle = 'rgba(40,36,34,.85)'; x.beginPath(); x.ellipse(-R * 0.62, -R * 0.12, R * 0.3, R * 0.18, 0.1, 0, 7); x.fill();
   // feet tucked back
   x.fillStyle = '#e07a26'; x.beginPath(); x.ellipse(-R * 0.4, R * 0.42, R * 0.16, R * 0.05, 0.3, 0, 7); x.fill();
   // neck and white ring
-  x.fillStyle = '#1f6b3a'; x.beginPath(); x.moveTo(R * 0.62, -R * 0.2); x.quadraticCurveTo(R * 0.86, -R * 0.42, R * 1.02, -R * 0.62); x.lineTo(R * 1.18, -R * 0.48); x.quadraticCurveTo(R * 0.98, -R * 0.3, R * 0.86, -R * 0.06); x.fill();
+  x.fillStyle = P.neck; x.beginPath(); x.moveTo(R * 0.62, -R * 0.2); x.quadraticCurveTo(R * 0.86, -R * 0.42, R * 1.02, -R * 0.62); x.lineTo(R * 1.18, -R * 0.48); x.quadraticCurveTo(R * 0.98, -R * 0.3, R * 0.86, -R * 0.06); x.fill();
   x.strokeStyle = '#f4f4f0'; x.lineWidth = R * 0.06; x.beginPath(); x.moveTo(R * 0.72, -R * 0.24); x.lineTo(R * 0.9, -R * 0.1); x.stroke();
   // iridescent green head
   g = x.createRadialGradient(R * 1.14, -R * 0.68, R * 0.02, R * 1.16, -R * 0.6, R * 0.3);
-  g.addColorStop(0, '#7ef0a0'); g.addColorStop(0.35, '#2fa458'); g.addColorStop(0.8, '#11542e'); g.addColorStop(1, '#0a3320');
+  g.addColorStop(0, P.head[0]); g.addColorStop(0.35, P.head[1]); g.addColorStop(0.8, P.head[2]); g.addColorStop(1, P.head[3]);
   x.fillStyle = g; x.beginPath(); x.ellipse(R * 1.16, -R * 0.6, R * 0.27, R * 0.21, -0.25, 0, 7); x.fill();
   // bill
   x.fillStyle = '#e0bf35'; x.beginPath(); x.moveTo(R * 1.38, -R * 0.62); x.quadraticCurveTo(R * 1.62, -R * 0.62, R * 1.74, -R * 0.52); x.quadraticCurveTo(R * 1.6, -R * 0.47, R * 1.38, -R * 0.5); x.fill();
@@ -356,7 +412,15 @@ function drawMallard(x, d, W, H, now) {
   x.save(); x.translate(R * 0.08, -R * 0.2); x.scale(1, flap); wingPath(x, R, true); x.restore();
   x.restore();
 }
+function heartShape(x, cx, cy, s, col) {
+  x.save(); x.translate(cx, cy); x.beginPath();
+  x.moveTo(0, s * 0.35); x.bezierCurveTo(-s * 1.1, -s * 0.35, -s * 0.55, -s * 1.05, 0, -s * 0.5); x.bezierCurveTo(s * 0.55, -s * 1.05, s * 1.1, -s * 0.35, 0, s * 0.35);
+  x.fillStyle = col; x.fill();
+  x.fillStyle = 'rgba(255,255,255,.35)'; x.beginPath(); x.ellipse(-s * 0.32, -s * 0.5, s * 0.14, s * 0.09, -0.6, 0, 7); x.fill();
+  x.restore();
+}
 function burstFeathers(d, W, H) {
+  if (d.kind === 'gold') for (let i = 0; i < 20; i++) feathers.push({x: d.x * W, y: d.y * H, vx: (Math.random() - 0.5) * H * 0.9, vy: -Math.random() * H * 0.6, r: 0, vr: 6, s: d.r * H * 0.08, c: '#ffe680', t: performance.now()});
   for (let i = 0; i < 16; i++) feathers.push({x: d.x * W, y: d.y * H, vx: (Math.random() - 0.5) * H * 0.5, vy: -Math.random() * H * 0.35, r: Math.random() * 7, vr: (Math.random() - 0.5) * 8, s: d.r * H * (0.12 + Math.random() * 0.1), c: ['#b9b5ad', '#8a867f', '#2fa458', '#8e4a2a', '#f2f2f2'][i % 5], t: performance.now()});
 }
 function drawFeathers(x, H, now, dt) {
@@ -411,6 +475,27 @@ function hud(x, W, H, now) {
   x.textAlign = 'center'; x.fillStyle = 'rgba(238,242,248,.6)'; x.font = '700 ' + (H * 0.02) + 'px system-ui'; x.fillText('ניקוד', pad + H * 0.15, py + ph * 0.36);
   x.fillStyle = '#ffd84a'; x.font = '800 ' + (H * 0.04) + 'px system-ui'; x.fillText(String(G.score).padStart(6, '0'), pad + H * 0.15, py + ph * 0.82);
   if (G.ammo === 0) { x.fillStyle = '#ff5a4a'; x.font = '800 ' + (H * 0.026) + 'px system-ui'; x.textAlign = 'center'; x.fillText('דרוך וירה כדי לטעון', W - pad - H * 0.12, py - H * 0.015); }
+  // hearts and level, top left
+  const hs = H * 0.03, maxL = Math.max(G.D.lives, G.lives);
+  x.fillStyle = 'rgba(4,6,14,.55)'; x.beginPath(); x.roundRect(pad, pad, pad + maxL * hs * 2.3, hs * 3.6, H * 0.015); x.fill();
+  for (let i = 0; i < maxL; i++) heartShape(x, pad * 1.5 + hs * 1.1 + i * hs * 2.3, pad + hs * 1.35, hs, i < G.lives ? '#ff3d5e' : 'rgba(255,255,255,.15)');
+  x.textAlign = 'left'; x.fillStyle = 'rgba(238,242,248,.7)'; x.font = '700 ' + (H * 0.02) + 'px system-ui';
+  x.fillText(G.D.n + ' · שיא ' + G.best, pad * 1.5, pad + hs * 3.1);
+  const mult = Math.min(4, 1 + Math.floor(Math.max(0, G.streak) / 3));
+  if (G.streak >= 2) { x.textAlign = 'center'; x.font = '900 ' + (H * 0.032) + 'px system-ui'; x.fillStyle = mult > 1 ? '#ffd84a' : 'rgba(238,242,248,.8)';
+    x.fillText('רצף ' + G.streak + (mult > 1 ? ' · ×' + mult : ''), pad + H * 0.15, py - H * 0.015); }
+  if (G.over) {
+    const e = now - G.overAt, a = Math.min(1, e / 600);
+    x.fillStyle = 'rgba(2,3,8,' + 0.7 * a + ')'; x.fillRect(0, 0, W, H); x.globalAlpha = a; x.textAlign = 'center';
+    x.fillStyle = '#fff'; x.font = '900 ' + (H * 0.1) + 'px system-ui'; x.fillText('המשחק נגמר', W / 2, H * 0.32);
+    x.fillStyle = '#ffd84a'; x.font = '900 ' + (H * 0.08) + 'px system-ui'; x.fillText(String(G.score), W / 2, H * 0.46);
+    x.fillStyle = 'rgba(238,242,248,.8)'; x.font = '700 ' + (H * 0.035) + 'px system-ui';
+    x.fillText('הגעת לסיבוב ' + G.round + ' · ' + G.hits + ' פגיעות מתוך ' + G.shots + ' יריות', W / 2, H * 0.54);
+    if (G.newRec && Math.floor(now / 350) % 2) { x.fillStyle = '#3ddc84'; x.font = '900 ' + (H * 0.06) + 'px system-ui'; x.fillText('שיא חדש!', W / 2, H * 0.64); }
+    else if (!G.newRec) { x.fillText('השיא ברמה ' + G.D.n + ': ' + G.best, W / 2, H * 0.62); }
+    if (e > 2000) { x.fillStyle = '#fff'; x.font = '800 ' + (H * 0.04) + 'px system-ui'; x.fillText('ירייה = משחק חדש · Esc = תפריט', W / 2, H * 0.76); }
+    x.globalAlpha = 1; return;
+  }
   if (G.msg && now - G.msgAt < 1700) {
     const a = Math.min(1, (1700 - (now - G.msgAt)) / 300);
     x.globalAlpha = a; x.font = '900 ' + (H * 0.07) + 'px system-ui'; x.textAlign = 'center';
@@ -425,7 +510,7 @@ function frame(now) {
   if (G.fl) {   // the light-gun moment: all black, then a white box over the duck; the gun's sensor decides
     const e = now - G.fl.t0, BL = 150, WH = 300, WAIT = 220, d = G.fl.d;
     x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
-    if (d && e >= BL && e < BL + WH) { const S = d.r * H * 2.2; x.fillStyle = '#fff'; x.fillRect(d.x * W - S / 2, d.y * H - S / 2, S, S); }
+    if (d && e >= BL && e < BL + WH) { const S = d.r * H * G.D.box; x.fillStyle = '#fff'; x.fillRect(d.x * W - S / 2, d.y * H - S / 2, S, S); }
     if (e >= BL + WH + WAIT) { const F = G.fl; G.fl = null; decide(F); }
     requestAnimationFrame(frame); return;
   }
@@ -439,25 +524,28 @@ function frame(now) {
   drawCattails(x, W, H, now);
   G.fx = G.fx.filter(f => now - f.t < 1000);
   G.fx.forEach(f => { const a = 1 - (now - f.t) / 1000; x.globalAlpha = a; x.font = '900 ' + (H * 0.045) + 'px system-ui'; x.textAlign = 'center';
-    x.fillStyle = 'rgba(0,0,0,.5)'; x.fillText('+' + f.pts, f.x * W + 2, f.y * H - H * 0.09 - (1 - a) * H * 0.06 + 2); x.fillStyle = '#ffd84a'; x.fillText('+' + f.pts, f.x * W, f.y * H - H * 0.09 - (1 - a) * H * 0.06); x.globalAlpha = 1; });
+    x.fillStyle = 'rgba(0,0,0,.5)'; x.fillText('+' + f.pts, f.x * W + 2, f.y * H - H * 0.09 - (1 - a) * H * 0.06 + 2); x.fillStyle = f.mult > 1 ? '#ff9b3d' : '#ffd84a'; x.fillText('+' + f.pts, f.x * W, f.y * H - H * 0.09 - (1 - a) * H * 0.06); x.globalAlpha = 1; });
   hud(x, W, H, now);
   requestAnimationFrame(frame);
 }
-function play() {
-  Object.assign(G, {on: true, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: 'מוכנים?', msgAt: performance.now(), pause: performance.now() + 1500, ref: null, lastT: 0, roundRes: [], idx: 0}); feathers = []; splashes = [];
-  $('game').classList.add('on'); document.documentElement.requestFullscreen().catch(() => {});
+function showBest() { const b = saved.best || {}; for (const k in DIFF) $('b-' + k).textContent = b[k] ? 'שיא: ' + b[k] : ''; }
+showBest();
+function play(dk) {
+  dk = DIFF[dk] ? dk : G.dk;
+  Object.assign(G, {dk, D: DIFF[dk], lives: DIFF[dk].lives, streak: 0, best: (saved.best || {})[dk] || 0, over: false, newRec: false, on: true, duck: null, ammo: 5, score: 0, hits: 0, shots: 0, escaped: 0, round: 1, ducksLeft: 10, fl: null, fx: [], msg: 'מוכנים?', msgAt: performance.now(), pause: performance.now() + 1500, ref: null, lastT: 0, roundRes: [], idx: 0}); feathers = []; splashes = [];
+  $('game').classList.add('on'); if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
   try { AC = AC || new AudioContext(); AC.resume(); } catch (e) {}
-  tele('ducks start, trigger mode ' + $('trig').checked + ', thr ' + $('thr').value + ', screen ' + innerWidth + 'x' + innerHeight);
+  tele('ducks start ' + dk + ', trigger mode ' + $('trig').checked + ', thr ' + $('thr').value + ', screen ' + innerWidth + 'x' + innerHeight);
   requestAnimationFrame(frame);
 }
 function stop() { if (G.on) tele('ducks stop: hits ' + G.hits + ' shots ' + G.shots + ' escaped ' + G.escaped + ' score ' + G.score); G.on = false; $('game').classList.remove('on'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); if (e.key === 'r' && G.on) { G.ammo = 5; sfx.reload(); } });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && G.on) stop(); });
 $('bt').onclick = connect;
-if (DEMO) { $('play').disabled = false; $('st').textContent = 'הדגמה: לחיצה בעכבר = ירייה'; }
+if (DEMO) { document.querySelectorAll('.pl').forEach(b => b.disabled = false); $('st').textContent = 'הדגמה: לחיצה בעכבר = ירייה'; }
 $('c').addEventListener('pointerdown', e => { if (!DEMO) return; const r = $('c').getBoundingClientRect(); G.click = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; fire(); });
-$('play').onclick = play;
-if (DEMO && /auto/.test(location.search)) { play(); G.pause = 0; G.msg = ''; }
+document.querySelectorAll('.pl').forEach(b => b.onclick = () => play(b.dataset.d));
+if (DEMO && /auto/.test(location.search)) { play((location.search.match(/lv=(\w+)/) || [])[1] || 'normal'); G.pause = 0; G.msg = ''; }
 }
 </script>
 </body>
